@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "五维现场信号对照：为何 24 个 Pod 零重启且磁盘空闲，消费组却停摆",
+  "subtitle": "表面绿灯集中在物理资源与心跳存活层，真正的击穿发生在消费主线程的 poll 周期与组代际跳变",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测维度",
+  "name_col_width": 210,
+  "columns": [
+    "告警/终端实测值",
+    "直觉误判（假线索）",
+    "实际物理含义",
+    "取证判定"
+  ],
+  "col_weights": [1.1, 1.15, 1.35, 0.9],
+  "rows": [
+    {
+      "name": "Broker 磁盘 I/O",
+      "subtitle": "iostat -xz nvme0n1",
+      "badge": "绿灯",
+      "tone": "green",
+      "cells": [
+        "w_await=0.85ms, %util=9.4%, aqu-sz=0.31",
+        "Broker 写盘或读页缓存慢拖垮 Fetch",
+        "NVMe 队列极浅，Produce/Fetch 耗时 < 3ms",
+        "证伪 RH-1"
+      ]
+    },
+    {
+      "name": "Consumer Pod 健康度",
+      "subtitle": "kubectl get pods / top",
+      "badge": "绿灯",
+      "tone": "teal",
+      "cells": [
+        "24/24 Running, RESTARTS=0, CPU=22%",
+        "Pod 频繁 OOM 或 CPU 打满触发掉线",
+        "线程阻塞在外部 RPC I/O 等待，零重启",
+        "证伪 RH-2"
+      ]
+    },
+    {
+      "name": "KIP-62 后台心跳线程",
+      "subtitle": "session.timeout.ms",
+      "badge": "隐蔽",
+      "tone": "amber",
+      "cells": [
+        "后台心跳持续正常，进程未假死",
+        "心跳不断说明消费组会话完全稳定",
+        "仅检测进程存活；poll 超时仍主动离组",
+        "解耦盲区"
+      ]
+    },
+    {
+      "name": "单批同步处理耗时",
+      "subtitle": "billing-enrich.log",
+      "badge": "越界",
+      "tone": "red",
+      "cells": [
+        "batch=500 耗时 356980ms (>300000ms)",
+        "外部风控 710ms 只是变慢不会停摆",
+        "超过 max.poll.interval.ms 触发强行踢出",
+        "锁定根因"
+      ]
+    },
+    {
+      "name": "Consumer Group 状态",
+      "subtitle": "kafka-consumer-groups",
+      "badge": "风暴",
+      "tone": "red",
+      "cells": [
+        "PreparingRebalance, Gen 412->431/h",
+        "偶发成员抖动，等几分钟会自动恢复",
+        "Eager 全停 + CommitFailed 形成重放活锁",
+        "终极铁证"
+      ]
+    }
+  ],
+  "note": "全部数字对齐 python3 tools/forensics.py kafka_rebalance_storm --seed 42 输出；CPU 低与零重启恰是外部慢 RPC 阻塞 poll 主循环的典型指纹。"
+}

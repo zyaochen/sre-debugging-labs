@@ -1,0 +1,73 @@
+{
+  "type": "matrix_diff",
+  "title": "全员 NaN 假象与硬件真相：五维取证对照拆穿算法归因误区",
+  "subtitle": "将值班大盘的全局异常表象与底层内核日志、ECC 硬件计数和通信前梯度切面并列核对",
+  "badge": "信号对照",
+  "width": 1160,
+  "name_col_title": "取证维度",
+  "name_col_width": 210,
+  "columns": [
+    "值班常见误判",
+    "终端实测证据",
+    "底层物理真相"
+  ],
+  "col_weights": [1.0, 1.15, 1.25],
+  "rows": [
+    {
+      "name": "全局 Loss 与范数",
+      "subtitle": "step=4000 监控",
+      "badge": "高危误导",
+      "tone": "red",
+      "cells": [
+        "512 个 Rank 齐变 NaN，误判算法或学习率发散",
+        "post-allreduce NaN ranks: 512/512",
+        "IEEE-754 加法吸收律经 1 次 AllReduce 传染全局"
+      ]
+    },
+    {
+      "name": "进程存活状态",
+      "subtitle": "exit_code=none",
+      "badge": "认知盲区",
+      "tone": "amber",
+      "cells": [
+        "进程未崩、无 CUDA Abort 即默认硬件健康",
+        "训练循环继续前向反向，空烧 512 张 GPU",
+        "部分 DBE 与 SDC 不触发 SIGKILL，只注入 Inf/NaN"
+      ]
+    },
+    {
+      "name": "通信前单卡梯度",
+      "subtitle": "pre-AllReduce",
+      "badge": "证伪铁证",
+      "tone": "green",
+      "cells": [
+        "怀疑坏样本或优化器缺陷引发全集群梯度爆炸",
+        "511/512 有限 (max=0.44)，唯 Rank 317 为 inf",
+        "同 batch 健康卡回放 100% 有限，源头锁死单卡"
+      ]
+    },
+    {
+      "name": "内核 NVRM 日志",
+      "subtitle": "pdsh dmesg -T",
+      "badge": "决定铁证",
+      "tone": "red",
+      "cells": [
+        "只盯应用标准输出，未跨 64 节点扫内核环缓冲",
+        "gpu-040 05:19:29 报 Xid 48 + Xid 95 (GPU 05)",
+        "较 05:19:33 告警早 4 秒，HBM 双比特未纠正错误"
+      ]
+    },
+    {
+      "name": "ECC 与行重映射",
+      "subtitle": "nvidia-smi -i 5",
+      "badge": "硬件定罪",
+      "tone": "purple",
+      "cells": [
+        "以为开启 ECC 就永不出错或可热自愈无需重置",
+        "uncorrected=3, pending=1, failure=0",
+        "SECDED 无法纠正双比特翻转，需 GPU Reset 生效"
+      ]
+    }
+  ],
+  "note": "仅看训练日志与进程退出码必然错判为算法问题；必须同时抓 pre-AllReduce 分卡梯度、dmesg Xid 与 nvidia-smi ECC。"
+}

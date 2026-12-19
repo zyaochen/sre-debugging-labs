@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：四轮证伪假线索并锁定 gpu-040 5 号卡",
+  "subtitle": "按时间推进逐条检验互斥假说，把 512 卡全局 NaN 精确收敛至单节点单卡的 HBM 双比特故障",
+  "badge": "假设树",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "Step 4000 全员 512 卡 NaN 且不退出",
+      "detail": "保现场：先抓分卡梯度与 dmesg，禁重启",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "AllReduce 前是否多卡同时溢出？",
+      "detail": "check_rank_grads.py --pre-allreduce",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：学习率/优化器/坏样本",
+      "detail": "511/512 范数 0.41-0.44；健康卡回放全有限",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "NCCL RDMA 链路是否引入网络位翻转？",
+      "detail": "查 mlx5 CRC/symbol_err 与单卡张量",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：网络传输丢包或比特错",
+      "detail": "发包前 Rank 317 已是 inf，网卡 CRC=0",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "Rank 317 所在卡是否有硬件 ECC/Xid？",
+      "detail": "pdsh dmesg Xid + nvidia-smi -i 5",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：无日志纯计算单元 SDC",
+      "detail": "若 Xid=0 才转查 ALU/Tensor Core 静默错",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：gpu-040 GPU 5 HBM DBE",
+      "detail": "Xid 48/95 + 3 DBE + remapped_rows.pending=1",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "仅 1 卡溢出",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "锁定 Rank 317",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "本机已带毒",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "映射 gpu-040",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "无 Xid 分支",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "命中 Xid 48/95",
+      "tone": "red"
+    }
+  ],
+  "note": "切忌在抓取 pre-AllReduce 梯度与 dmesg 前就调整超参重跑或冷重启节点，否则真凶会隐身到下一批训练。"
+}

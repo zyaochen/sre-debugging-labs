@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "为何磁盘均值监控失明：五维信号对照拆穿「空闲盘」与「死锁」假象",
+  "subtitle": "分钟级 iostat 均值抹平了 8 秒爆发尖刺，只有内核调用栈与 /proc/meminfo 脏页计数能直指真相",
+  "badge": "信号对照",
+  "width": 1160,
+  "name_col_title": "观测信号",
+  "name_col_width": 175,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判陷阱",
+    "真实内核语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.1, 1.15, 1.55, 0.8],
+  "rows": [
+    {
+      "name": "iostat 均值",
+      "subtitle": "1 分钟聚合 %util",
+      "badge": "失真",
+      "tone": "slate",
+      "cells": [
+        "爆发间隙 %util < 15%",
+        "磁盘很闲，不像存储子系统问题",
+        "前 45s 写流量全进内存，爆发 8s 被均值稀释",
+        "低（易误导）"
+      ]
+    },
+    {
+      "name": "NVMe SMART",
+      "subtitle": "nvme smart-log",
+      "badge": "清白",
+      "tone": "green",
+      "cells": [
+        "warn=0, err=0, 41°C",
+        "见 8s 卡死便怀疑 SSD 坏块或降速",
+        "闪存介质与温控正常，满速可稳定 3.2 GB/s",
+        "高（排硬件）"
+      ]
+    },
+    {
+      "name": "线程内核栈",
+      "subtitle": "/proc/<pid>/stack",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "96 线程全停 io_schedule",
+        "见 96 线程全卡便猜应用锁死锁",
+        "全部卡在 balance_dirty_pages，非用户态 futex",
+        "极高（直接）"
+      ]
+    },
+    {
+      "name": "内存脏页水位",
+      "subtitle": "/proc/meminfo",
+      "badge": "铁证",
+      "tone": "purple",
+      "cells": [
+        "Dirty 51.54 GiB / WB 14.1 GiB",
+        "默认监控往往只看 MemAvailable",
+        "脏页击穿 51.2 GiB 硬线，海量回写正涌向磁盘",
+        "极高（定量）"
+      ]
+    },
+    {
+      "name": "内核脏页参数",
+      "subtitle": "sysctl vm.dirty_*",
+      "badge": "根源",
+      "tone": "amber",
+      "cells": [
+        "bg_ratio=10, ratio=20",
+        "沿用小内存时代默认百分比配置",
+        "256 GiB 主机放大成 25.6 / 51.2 GiB 巨型水库",
+        "极高（根因）"
+      ]
+    }
+  ],
+  "note": "全部数值严格对齐 tools/forensics.py dirty_writeback --seed 42 输出（Dirty=54043607 kB，Writeback=14829120 kB）。"
+}

@@ -1,0 +1,90 @@
+{
+  "type": "state_machine",
+  "title": "HotSpot 安全点同步状态机：轮询页陷阱、TTSP 干等与 Loop Strip Mining",
+  "subtitle": "任意一条 Java 线程若长期不执行安全点轮询指令，就会把全进程卡死在 SYNCHRONIZING 态",
+  "badge": "JVM 状态机",
+  "width": 1160,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "not_sync",
+      "label": "NOT_SYNCHRONIZED",
+      "sub": "各线程自由运行，poll 页可读",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "bolt"
+    },
+    {
+      "id": "arming",
+      "label": "SYNCHRONIZING",
+      "sub": "武装线程本地轮询页，等全员入点",
+      "row": 0,
+      "col": 1,
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "ttsp_stall",
+      "label": "TTSP 长尾僵持",
+      "sub": "255 线程已挂起，干等 1 条计数循环",
+      "row": 1,
+      "col": 1,
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "at_sp",
+      "label": "SYNCHRONIZED",
+      "sub": "全员安全挂起，执行 16.4ms G1 GC",
+      "row": 1,
+      "col": 0,
+      "tone": "blue",
+      "icon": "zzz"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "not_sync",
+      "to": "arming",
+      "label": "VMOperation 申请 STW",
+      "tone": "amber",
+      "curve": 35
+    },
+    {
+      "from": "arming",
+      "to": "ttsp_stall",
+      "label": "C2 省略回边 poll",
+      "tone": "red",
+      "curve": 45
+    },
+    {
+      "from": "ttsp_stall",
+      "to": "at_sp",
+      "label": "2 亿次循环终结(1834ms)",
+      "tone": "amber",
+      "curve": 45
+    },
+    {
+      "from": "arming",
+      "to": "at_sp",
+      "label": "Strip Mining 每千次轮询(0.8ms)",
+      "tone": "green",
+      "dashed": true,
+      "curve": -75
+    },
+    {
+      "from": "at_sp",
+      "to": "not_sync",
+      "label": "撤除陷阱唤醒全员",
+      "tone": "green",
+      "curve": 35
+    }
+  ],
+  "guards": [
+    "不变量 1：全局安全点要求全部 _thread_in_Java 线程同时停在安全点，木桶短板由最慢单线程决定",
+    "不变量 2：JEP 312 引入线程本地握手与每线程 poll 字，但全局 STW GC 仍必须等所有线程就位",
+    "不变量 3：开启 +UseCountedLoopSafepoints 后 C2 自动把内循环按 LoopStripMiningIter=1000 切段插 poll"
+  ],
+  "note": "对应 OpenJDK HotSpot 源码 src/hotspot/share/runtime/safepoint.cpp 与 opto/loopnode.cpp。"
+}

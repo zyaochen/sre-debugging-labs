@@ -1,0 +1,70 @@
+{
+  "type": "log_tape",
+  "title": "api.stripe.com 仅含 2 个点在 ndots:5 下被放大为 5 轮 10 次查询",
+  "subtitle": "对比 ndots:5 默认搜索序列与 ndots:2（或尾点 FQDN）直查路径，前 4 轮共 8 次无效 NXDOMAIN 彻底清零",
+  "badge": "解析序列",
+  "width": 1160,
+  "panels": [
+    {
+      "label": "故障态：options ndots:5 + 4 个 search 域（每解析 1 次逻辑域名发 10 个 UDP 包，1200 → 12000 QPS）",
+      "replicas": [
+        {
+          "label": "A 记录序列",
+          "role": "IPv4 并行",
+          "tone": "red",
+          "entries": [
+            {"idx": 1, "term": "R1", "cmd": ".prod.svc.. NX", "state": "conflict"},
+            {"idx": 2, "term": "R2", "cmd": ".svc.clus.. NX", "state": "conflict"},
+            {"idx": 3, "term": "R3", "cmd": ".cluster.. NX", "state": "conflict"},
+            {"idx": 4, "term": "R4", "cmd": ".corp.int.. NX", "state": "conflict"},
+            {"idx": 5, "term": "R5", "cmd": "api.stripe.com", "state": "committed"}
+          ]
+        },
+        {
+          "label": "AAAA 记录序列",
+          "role": "同源端口并行",
+          "tone": "amber",
+          "entries": [
+            {"idx": 1, "term": "R1", "cmd": ".prod.svc.. NX", "state": "conflict"},
+            {"idx": 2, "term": "R2", "cmd": ".svc.clus.. NX", "state": "conflict"},
+            {"idx": 3, "term": "R3", "cmd": ".cluster.. NX", "state": "conflict"},
+            {"idx": 4, "term": "R4", "cmd": ".corp.int.. NX", "state": "conflict"},
+            {"idx": 5, "term": "R5", "cmd": "撞表丢→5s重试", "state": "ghost"}
+          ]
+        }
+      ],
+      "callout": "5 轮 × (A + AAAA) = 10 次 UDP 发包；任意一轮撞上 conntrack 冲突即叠加 5000ms 超时阶梯"
+    },
+    {
+      "label": "收敛态：ndots:2 或尾点 api.stripe.com. + NodeLocal DNSCache（直查绝对域名，12000 → 2400 QPS）",
+      "replicas": [
+        {
+          "label": "A 记录序列",
+          "role": "本地缓存直出",
+          "tone": "green",
+          "entries": [
+            {"idx": 1, "term": "R1", "cmd": "api.stripe.com.", "state": "committed"},
+            {"idx": 2, "term": "-", "cmd": "跳过 search 1", "state": "empty"},
+            {"idx": 3, "term": "-", "cmd": "跳过 search 2", "state": "empty"},
+            {"idx": 4, "term": "-", "cmd": "跳过 search 3", "state": "empty"},
+            {"idx": 5, "term": "-", "cmd": "跳过 search 4", "state": "empty"}
+          ]
+        },
+        {
+          "label": "AAAA 记录序列",
+          "role": "NOTRACK/TCP",
+          "tone": "teal",
+          "entries": [
+            {"idx": 1, "term": "R1", "cmd": "api.stripe.com.", "state": "committed"},
+            {"idx": 2, "term": "-", "cmd": "无 NXDOMAIN", "state": "empty"},
+            {"idx": 3, "term": "-", "cmd": "零 DNAT 撞表", "state": "empty"},
+            {"idx": 4, "term": "-", "cmd": "P99 < 3ms", "state": "empty"},
+            {"idx": 5, "term": "-", "cmd": "省 80% 流量", "state": "empty"}
+          ]
+        }
+      ],
+      "callout": "点数 2 >= ndots:2 直接按 FQDN 解析，查询量立降 80%（12000 → 2400 QPS）；叠加长连接池后降至更低"
+    }
+  ],
+  "note": "search 列表含 prod.svc.cluster.local、svc.cluster.local、cluster.local、corp.internal 共 4 项，外加第 5 轮绝对域名。"
+}

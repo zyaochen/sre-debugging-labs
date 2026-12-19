@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：跨隧道 PMTU 黑洞四阶治理路径",
+  "subtitle": "先固化套接字与内核计数器，再用 PLPMTUD 或 MSS 钳制即时破冰，最后补齐防火墙白名单与大包合成拨测",
+  "badge": "处置路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜取证保全",
+      "title": "落盘 ss、nstat 与路由缓存，严禁盲目重启",
+      "problem": "重启应用或清空路由会直接销毁 Send-Q 积压、重传计数与瞬时路径证据",
+      "breakthrough": "30 秒抓取 ss -tin、nstat、ip route get 与 tcpdump，确认小包通而大包死",
+      "new_pain": "单纯保全证据不恢复业务，大包 gRPC 仍在 98.6% 批量触发 15 秒超时",
+      "tone": "red"
+    },
+    {
+      "era": "1–5 分钟｜在线破冰",
+      "title": "开启 tcp_mtu_probing=1 或网关 MSS 钳制",
+      "problem": "改防火墙策略常需走安全审批，跨区隧道 MTU 也无法在分钟级重构",
+      "breakthrough": "发送端 sysctl 设 tcp_mtu_probing=1，或网关 nftables 钳制 TCP MSS 至 1360B",
+      "new_pain": "MSS 钳制仅覆盖新 TCP 握手，对 QUIC/UDP 或既有长连接需要配合 PLPMTUD",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜信令放行",
+      "title": "边界防火墙精细放行 ICMP 3/4 与 ICMPv6 2",
+      "problem": "一刀切封禁全部 ICMP 虽防扫描，却一并斩断了 RFC 1191/8201 必需的控制平面",
+      "breakthrough": "按最小权限放行 ICMP Type 3 Code 4（IPv4）与 Type 2 PTB（IPv6）并配限速",
+      "new_pain": "经由多跳异构中间盒或公网路径时，上游外部设备仍可能丢弃 ICMP",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜端网协同",
+      "title": "统一隧道 MTU 规划并部署大包合成拨测",
+      "problem": "64B /healthz 对 MTU 收窄天然失明，新隧道上线数小时才由业务告警暴露",
+      "breakthrough": "全机默认开启 tcp_mtu_probing=1、统一宿主机与隧道 MTU，并增设 1450B 周期拨测",
+      "new_pain": "需在拨测脚本中显式携带 DF 位，并定期回归校验新上线安全组规则",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "止血红线",
+      "text": "切忌只放行 ICMP Echo 却漏放 Type 3 Code 4；ping 通不代表 PMTUD 通",
+      "tone": "amber"
+    },
+    {
+      "title": "拨测升级",
+      "text": "跨区健康检查必须配对 64B 小包与 1450B 大包（DF=1），才能提前揭露黑洞",
+      "tone": "teal"
+    }
+  ],
+  "note": "端到端开启 PLPMTUD 与网关 MSS 钳制互为双保险，可同时覆盖新建连接与存量长连接。"
+}

@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "为何同宿主机 curl 8ms 返回 200 而 BFF 却持续 42.6% 报 504",
+  "subtitle": "五类现场观测信号的对照揭露了新建短连接与既有 HTTP/2 复用长连接之间的路径割裂",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "取证信号",
+  "name_col_width": 175,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判陷阱",
+    "真实跨层语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.1, 1.1, 1.6, 0.8],
+  "rows": [
+    {
+      "name": "下游服务监控",
+      "subtitle": "downstream_err",
+      "badge": "背离",
+      "tone": "green",
+      "cells": [
+        "错误率 0.1%，已恢复 20 分钟",
+        "怀疑下游统计漏报或指标延迟",
+        "下游业务与 12 个新 Pod 已完全健康",
+        "高（排除下游）"
+      ]
+    },
+    {
+      "name": "同机 curl 探活",
+      "subtitle": "新建 TCP 至 VIP",
+      "badge": "反差",
+      "tone": "teal",
+      "cells": [
+        "HTTP 200，耗时 0.008s（8ms）",
+        "误以为网络通路与 BFF 路径一致",
+        "新 TCP 经 L4 VIP 落到健康新 Pod",
+        "极高（对照锚）"
+      ]
+    },
+    {
+      "name": "L4 VIP 后端表",
+      "subtitle": "Endpoints / IPVS",
+      "badge": "假象",
+      "tone": "slate",
+      "cells": [
+        "12 个新 Pod 均 Ready 且权重正常",
+        "怀疑 LB 权重下发未生效",
+        "L4 只调度新 SYN，无法迁移既有连接",
+        "高（排 LB 故障）"
+      ]
+    },
+    {
+      "name": "内核 TCP 套接字",
+      "subtitle": "ss -tinp fd=47",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "Send-Q 196KB，cwnd:2，snd_wnd:0",
+        "只看 ESTAB 误以为连接仍健康",
+        "丢包 3.66%、RTO 6400ms 且对端零窗",
+        "极高（内核铁证）"
+      ]
+    },
+    {
+      "name": "H2 连接池统计",
+      "subtitle": "/h2_pool_stats",
+      "badge": "铁证",
+      "tone": "purple",
+      "cells": [
+        "1 连接，100/100 流，最老 1184s",
+        "未监控连接数与最老流存活时长",
+        "新 Pod 连接数 0/12，无探活永不重建",
+        "极高（应用铁证）"
+      ]
+    }
+  ],
+  "note": "全部数字取自 tools/forensics.py http2_hol_zombie --seed 42 实测输出与 P1 告警现场。"
+}

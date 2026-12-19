@@ -1,0 +1,130 @@
+{
+  "type": "quorum_ring",
+  "mode": "gossip",
+  "title": "单卡 PCIe 降速经 leaf-sw-09 反压传染同机架 15 台健康节点",
+  "subtitle": "gpu-073 DMA 排空暴跌 8 倍后狂发 Priority 3 PFC Pause，将单点硬件故障放大为千卡同步阻塞",
+  "badge": "传染拓扑",
+  "width": 1180,
+  "body_height": 500,
+  "nodes": [
+    {
+      "id": "g073",
+      "label": "gpu-073",
+      "tag": "Rank 580 · Gen3 x8",
+      "x": 0.16,
+      "y": 0.22,
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "sw09",
+      "label": "leaf-sw-09",
+      "tag": "Prio3 队列顶满",
+      "x": 0.48,
+      "y": 0.24,
+      "tone": "amber",
+      "icon": "server"
+    },
+    {
+      "id": "vicA",
+      "label": "gpu-065..072",
+      "tag": "同 Leaf 8 台受害机",
+      "x": 0.16,
+      "y": 0.82,
+      "tone": "purple",
+      "icon": "zzz"
+    },
+    {
+      "id": "vicB",
+      "label": "gpu-074..080",
+      "tag": "同 Leaf 7 台受害机",
+      "x": 0.48,
+      "y": 0.84,
+      "tone": "purple",
+      "icon": "zzz"
+    },
+    {
+      "id": "spine",
+      "label": "Spine 交换机",
+      "tag": "跨 Leaf 转发",
+      "x": 0.84,
+      "y": 0.24,
+      "tone": "blue",
+      "icon": "bolt"
+    },
+    {
+      "id": "peers",
+      "label": "其余 112 节点",
+      "tag": "AllReduce 干等",
+      "x": 0.84,
+      "y": 0.78,
+      "tone": "teal",
+      "icon": "clock"
+    }
+  ],
+  "groups": [
+    {
+      "label": "leaf-sw-09 PFC 反压传染区（16 节点）",
+      "members": ["g073", "sw09", "vicA", "vicB"],
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "g073",
+      "to": "sw09",
+      "label": "PFC Pause +12.8k/s",
+      "tone": "red",
+      "curve": -22
+    },
+    {
+      "from": "sw09",
+      "to": "vicA",
+      "label": "HoL 队列反压",
+      "tone": "purple",
+      "dashed": true,
+      "curve": 18
+    },
+    {
+      "from": "sw09",
+      "to": "vicB",
+      "label": "共享缓存占满",
+      "tone": "purple",
+      "dashed": true,
+      "curve": -16
+    },
+    {
+      "from": "sw09",
+      "to": "spine",
+      "label": "ECN 192 万次标记",
+      "tone": "amber",
+      "curve": -18
+    },
+    {
+      "from": "spine",
+      "to": "peers",
+      "label": "Ring 栅栏等 Rank 580",
+      "tone": "teal",
+      "dashed": true,
+      "curve": 20
+    }
+  ],
+  "side_notes": [
+    {
+      "title": "物理层根因",
+      "text": "gpu-073 仅 1 张卡 PCIe 降为 Gen3 x8（7.88 GB/s），赶不上 400G 网卡线速",
+      "tone": "red"
+    },
+    {
+      "title": "网络层放大",
+      "text": "无损以太网发 Pause 帧停发而非丢包，把同 Leaf 其余 15 台健康机拖下水",
+      "tone": "amber"
+    },
+    {
+      "title": "通信层传导",
+      "text": "同步 AllReduce 遵循木桶短板，112 台健康机全部卡在 1.64s 栅栏空转",
+      "tone": "teal"
+    }
+  ],
+  "note": "同机架 16 台节点同时报高 PFC 并非 16 台全坏，顺着 tx/rx_prio3_pause 方向与 lspci 可唯一锁定源头。"
+}

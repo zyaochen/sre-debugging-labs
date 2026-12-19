@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "全集群超时为何掩盖单一低优先级控制器：五维取证信号对照",
+  "subtitle": "apiserver OOMKilled 重启把单队列拥塞扩散为全局断连，必须穿透客户端表象直查指标与审计流",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测维度",
+  "name_col_width": 175,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判陷阱",
+    "真实控制面语义",
+    "破案置信度"
+  ],
+  "col_weights": [1.15, 1.15, 1.5, 0.8],
+  "rows": [
+    {
+      "name": "kubectl 与探针",
+      "subtitle": "客户端 429 / 504",
+      "badge": "假象",
+      "tone": "slate",
+      "cells": [
+        "15s 超时，核心控制器大面积重试",
+        "以为整套控制面网络或 etcd 瘫痪",
+        "OOMKilled 迫使全集群 Watch 断连重同步",
+        "低（放大表象）"
+      ]
+    },
+    {
+      "name": "etcd 存储与 WAL",
+      "subtitle": "endpoint status / metrics",
+      "badge": "排错锚",
+      "tone": "green",
+      "cells": [
+        "DB 2.4 GB，WAL 99.7% < 8ms",
+        "习惯性把控制面慢归因于 NVMe 故障",
+        "Raft 与磁盘极健康，压力纯由上游读透传",
+        "高（证伪盘坏）"
+      ]
+    },
+    {
+      "name": "集群对象规模",
+      "subtitle": "Pod 存量与单对象体积",
+      "badge": "排错锚",
+      "tone": "teal",
+      "cells": [
+        "稳态 14,200 Pod，均重 18.5 KiB",
+        "怀疑业务扩容突增超过控制面规格",
+        "全量一次仅 256.5 MiB，常态 Watch 仅百 KiB",
+        "高（证伪暴涨）"
+      ]
+    },
+    {
+      "name": "APF 与 LIST 指标",
+      "subtitle": ":6443/metrics 实时计数",
+      "badge": "铁证",
+      "tone": "amber",
+      "cells": [
+        "LIST pods 11.5/s，inqueue 480，reject 2914",
+        "只看总 QPS 均值看不到单次字节放大",
+        "workload-low 座位耗尽，大 LIST 持续占堆",
+        "极高（定性）"
+      ]
+    },
+    {
+      "name": "API Audit 日志",
+      "subtitle": "audit.log jq 聚合",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "finops:cost-sync -> /api/v1/pods?limit=0",
+        "只盯业务容器 stdout 看不到 HTTP 参数",
+        "无 RV 绕缓存且禁用分页，造出 6.91 GiB/s 分配",
+        "极高（锁元凶）"
+      ]
+    }
+  ],
+  "note": "所有数值对齐 tools/forensics.py apiserver_list_oom --seed 42 输出与 P0 告警现场快照。"
+}

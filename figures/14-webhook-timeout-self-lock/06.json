@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟解套到控制面免疫：Admission Webhook 四阶防自锁演进",
+  "subtitle": "兼顾应急无损破局与长期去外部网络依赖，把控制面准入脆弱点逐层收敛",
+  "badge": "治理演进",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "第 1 阶 · 1 分钟止血",
+      "title": "留存 YAML 快照后精准豁免",
+      "problem": "直接 kubectl delete 丢失策略定义，且盲目放通全业务有安全缺口",
+      "breakthrough": "备份配置与事件后，patch namespaceSelector 豁免 security-sys 与 kube-system",
+      "new_pain": "需在 injector 就绪后补检故障窗口内漏注入的业务 Pod",
+      "tone": "blue"
+    },
+    {
+      "era": "第 2 阶 · 拓扑防单点",
+      "title": "PDB + 跨主机拓扑分布约束",
+      "problem": "2 副本凑巧同落维护节点，kubectl drain 一锅端清零 Endpoints",
+      "breakthrough": "配置 minAvailable=1 的 PDB 与 hostname/zone 级 topologySpreadConstraints",
+      "new_pain": "强约束下需预留足够节点数，避免非计划整机宕机仍致降级",
+      "tone": "teal"
+    },
+    {
+      "era": "第 3 阶 · 准入面收口",
+      "title": "显式命名空间豁免与 CEL 过滤",
+      "problem": "空选择器 + 10s 超时让每次故障拖垮 apiserver 准入并发槽位",
+      "breakthrough": "NotIn 排除关键命名空间，配 matchConditions 缩小触发面并将超时压至 2–3s",
+      "new_pain": "仍存在跨网络 TLS 调用链路，需独立监控 Webhook 错误率与延迟",
+      "tone": "amber"
+    },
+    {
+      "era": "第 4 阶 · 进程内免疫",
+      "title": "迁移至 CEL AdmissionPolicy",
+      "problem": "外置 Webhook 服务无论多高可用，本质仍是 apiserver 外部同步 RPC 依赖",
+      "breakthrough": "用 Validating/MutatingAdmissionPolicy 在 apiserver 进程内直接执行 CEL",
+      "new_pain": "复杂外部鉴权或动态证书签发仍需 Webhook，需按场景分层治理",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "紧急止血红线",
+      "text": "先导出 YAML 备份与 FailedCreate 事件再 patch，严禁无备份直接删除集群级策略对象。",
+      "tone": "red"
+    },
+    {
+      "title": "复发免疫标尺",
+      "text": "上线任何 Fail 策略 Webhook 前，必须在演练环境模拟 drain 其全部承载节点，验证控制面不自锁。",
+      "tone": "green"
+    }
+  ],
+  "note": "对应 Kubernetes 动态准入最佳实践与 APF 并发保护原则，消除控制面循环依赖。"
+}

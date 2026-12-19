@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：千卡训练慢卡与 PFC 反压四阶防线",
+  "subtitle": "先保留 Flight Recorder 与 PCIe/网卡现场，再剔除单机热续训，最后补齐网络与准入门禁",
+  "badge": "处置路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜止血保全",
+      "title": "抓取 PCIe、网卡与 Flight Recorder 快照",
+      "problem": "直接强杀千卡作业并冷重启节点会清空 lspci 降级现场、PFC 增量与通信环缓冲",
+      "breakthrough": "30 秒并行落盘 pdsh lspci、ethtool -S、dcgmi dmon 与 NCCL trace，隔离 gpu-073",
+      "new_pain": "只隔离节点不换入备机或缩容，作业仍停在阻塞状态，每小时继续烧算力预算",
+      "tone": "red"
+    },
+    {
+      "era": "1–5 分钟｜弹性续训",
+      "title": "剔除 gpu-073 并换入热备机恢复训练",
+      "problem": "传统静态 MPI 作业需人工改主机清单重建通信域，拉长千卡停机恢复时间",
+      "breakthrough": "经 torchrun 弹性 Rendezvous 用热备节点替换 gpu-073，载入最新 Checkpoint 回归 1.44s",
+      "new_pain": "若不排查物理金手指/PCIe Retimer/供电松动，故障机重入调度池会再次复发",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜网络护栏",
+      "title": "校直 DCQCN ECN 水线并开启 PFC Watchdog",
+      "problem": "单端口持续发 Pause 帧时，无损以太网会把拥塞沿交换机缓存树传染给整机架健康机",
+      "breakthrough": "前置 ECN 标记门限压低队列深度，交换机开启 PFC Watchdog 对超时 XOFF 端口执行丢包解死锁",
+      "new_pain": "PFC Watchdog 只能兜住网络不雪崩，无法阻止带病 Gen3 x8 卡重新接入同步训练",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜准入观测",
+      "title": "起飞前 PCIe 门禁加 Tensor/GR 剪刀差告警",
+      "problem": "仅盯 nvidia-smi 利用率对 NCCL 自旋失明，带病节点混入大作业后才暴露",
+      "breakthrough": "Prolog 强制校验 32GT/s x16，接入 GR 与 Tensor 剪刀差告警并常驻 Flight Recorder",
+      "new_pain": "需定期对集群做全量 nccl-tests 巡检与 PCIe AER 可纠正错误趋势跟踪",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "取证红线",
+      "text": "冷重启节点会触发 PCIe 重新链路训练，瞬间抹除 Gen3 x8 降速现场与 AER 计数",
+      "tone": "amber"
+    },
+    {
+      "title": "黄金告警",
+      "text": "GR_ENGINE > 0.90 且 PIPE_TENSOR < 0.35 持续 2 分钟，即刻判定通信自旋慢卡",
+      "tone": "teal"
+    }
+  ],
+  "note": "单卡物理退化在同步大模型训练中具备百倍级算力放大效应，必须在调度准入层前置拦截。"
+}

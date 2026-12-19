@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪假线索并锁定 finops:cost-sync",
+  "subtitle": "每条终端命令验证一个互斥假说，逐层排除 etcd 磁盘故障、Pod 扩容风暴与全局控制面死锁",
+  "badge": "假设树",
+  "width": 1140,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "apiserver RSS 61.4GiB 且 kubectl 15s 超时",
+      "detail": "先判定瓶颈在底层存储还是 API 请求放大",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "etcd WAL fsync 变慢或 DB 配额耗尽？",
+      "detail": "etcdctl endpoint status && etcd metrics",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：etcd 磁盘故障",
+      "detail": "DB 仅 2.4GB，WAL 99.7% < 8ms",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "集群 Pod 总量是否突增超出容量规划？",
+      "detail": "核对 etcd/metrics 对象计数与创建速率",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：业务 Pod 暴涨",
+      "detail": "Pod 稳在 14,200 个，无扩容风暴",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "哪类请求与 APF 队列正在堆积拒绝？",
+      "detail": "curl :6443/metrics 查 LIST 与 flowcontrol",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：核心组件死锁",
+      "detail": "拥塞集中在 workload-low 480 排队 / 2914 拒绝",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定元凶：finops:cost-sync 全量 LIST",
+      "detail": "audit.log 命中 /api/v1/pods?limit=0 (11.5/s)",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "存储健康",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "查对象规模",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "总量平稳",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "查请求剖面",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "聚焦 LIST 与 APF",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "jq 检索 audit.log",
+      "tone": "red"
+    }
+  ],
+  "note": "未查 /metrics 与 audit.log 前切忌盲目给 apiserver 加内存或做 etcd defrag，前者只延缓 OOM，后者会人为锁死存储。"
+}

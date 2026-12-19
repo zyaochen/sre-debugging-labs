@@ -1,0 +1,146 @@
+{
+  "type": "series_plot",
+  "title": "nf_conntrack 撞上 262k 上限后 insert_failed 丢包激增",
+  "subtitle": "t=45min 扩容 conntrack_max=1048576 + buckets=262144 并缩短 TIME_WAIT 超时后丢包归零",
+  "badge": "取证波形",
+  "x_label": "晚高峰采样时间",
+  "x_unit": "min",
+  "y_label": "连接跟踪条目 (k) / 丢包折算",
+  "y_unit": "k",
+  "series": [
+    {
+      "name": "nf_conntrack_count (k)",
+      "tone": "red",
+      "points": [
+        [
+          0,
+          140.0
+        ],
+        [
+          5,
+          159.0
+        ],
+        [
+          10,
+          178.0
+        ],
+        [
+          15,
+          197.0
+        ],
+        [
+          20,
+          216.0
+        ],
+        [
+          25,
+          235.0
+        ],
+        [
+          30,
+          254.0
+        ],
+        [
+          35,
+          262.1
+        ],
+        [
+          40,
+          262.1
+        ],
+        [
+          45,
+          262.1
+        ],
+        [
+          50,
+          222.1
+        ],
+        [
+          55,
+          182.1
+        ],
+        [
+          60,
+          142.1
+        ]
+      ]
+    },
+    {
+      "name": "insert_failed 丢包率 (折算)",
+      "tone": "amber",
+      "style": "dashed",
+      "points": [
+        [
+          0,
+          0.0
+        ],
+        [
+          5,
+          0.0
+        ],
+        [
+          10,
+          0.0
+        ],
+        [
+          15,
+          0.0
+        ],
+        [
+          20,
+          0.0
+        ],
+        [
+          25,
+          0.0
+        ],
+        [
+          30,
+          0.0
+        ],
+        [
+          35,
+          227.2
+        ],
+        [
+          40,
+          227.2
+        ],
+        [
+          45,
+          227.2
+        ],
+        [
+          50,
+          0.0
+        ],
+        [
+          55,
+          0.0
+        ],
+        [
+          60,
+          0.0
+        ]
+      ]
+    }
+  ],
+  "zones": [
+    {
+      "x1": 30,
+      "x2": 45,
+      "label": "表满静默丢 SYN",
+      "tone": "red"
+    }
+  ],
+  "thresholds": [
+    {
+      "axis": "y",
+      "value": 262.1,
+      "label": "nf_conntrack_max 262k",
+      "tone": "amber"
+    }
+  ],
+  "note": "tools/forensics.py conntrack_snat_drop 确定性输出；后端零日志的 1s/3s 延迟必先查 conntrack -S。"
+}

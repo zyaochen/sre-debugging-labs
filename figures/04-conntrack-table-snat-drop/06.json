@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：nf_conntrack 容量与旁路四阶治理",
+  "subtitle": "先保留内核丢包计数与抓包证据，再在线无重启扩容并从协议与数据面彻底消灭短连接瓶颈",
+  "badge": "处置路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜止血保全",
+      "title": "固化计数与抓包，严禁直接重启",
+      "problem": "重启网关或 conntrack -F 会清空表项和计数，虽短暂恢复却永久丢失丢包分布证据",
+      "breakthrough": "30 秒落盘 sysctl、conntrack -S、dmesg 与 tcpdump，切走部分入口流量泄压",
+      "new_pain": "单纯切流只把 2800/s 压力转嫁给兄弟网关，未扩容节点很快相继撞上限",
+      "tone": "red"
+    },
+    {
+      "era": "1–5 分钟｜在线止血",
+      "title": "无重启扩 max/buckets 并压 TIME_WAIT",
+      "problem": "262k 上限叠加 16384 桶（链长 16）与 120s 老化，晚高峰填充率锁死在 99.97%",
+      "breakthrough": "在线设 max=1048576、hashsize=262144（链长降为 4）、TIME_WAIT=30s，丢包立即归零",
+      "new_pain": "若未持久化 sysctl.d 与 modprobe.d，节点下次重启后仍会回退至默认小表",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜源头减负",
+      "title": "长连接池化与 raw 表 NOTRACK 旁路",
+      "problem": "高频短连接不断创建和老化条目，把宝贵的内核哈希表变成 TIME_WAIT 垃圾场",
+      "breakthrough": "上下游开启 HTTP Keepalive / 连接池，无 NAT 需求的高频内部端口挂接 NOTRACK",
+      "new_pain": "NOTRACK 绕过状态防火墙，一旦误配在依赖 NAT 或状态放行的流量上会导致回包不通",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜数据面升级",
+      "title": "eBPF 替代 iptables 并前置 70% 告警",
+      "problem": "传统 Netfilter 全局表在高并发容器与网关场景下存在锁竞争与 SNAT 竞态瓶颈",
+      "breakthrough": "逐步迁移至 Cilium kube-proxy-free / eBPF 独立 CT map，并设水位 >70% 与 insert_failed>0 告警",
+      "new_pain": "eBPF 架构升级需配合内核版本基线与专用可观测工具（bpftool / Hubble）演进",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "操作红线",
+      "text": "严禁在生产高峰随意执行 conntrack -F 清表：会导致所有存量 NAT 长连接瞬间断流",
+      "tone": "amber"
+    },
+    {
+      "title": "比例口诀",
+      "text": "nf_conntrack_max 与 hashsize 建议保持 4:1（如 1048576 : 262144），单条约占 320B 内存",
+      "tone": "teal"
+    }
+  ],
+  "note": "扩容前需同步核算内核不可换出内存：1048576 条目约占 320 MiB RAM，远小于常见网关物理内存。"
+}

@@ -1,0 +1,146 @@
+{
+  "type": "series_plot",
+  "title": "ndots:5 10 倍查询放大与 NodeLocal DNSCache 上线后的对比",
+  "subtitle": "t=45min 切至 ndots:2 + NodeLocal DNSCache(TCP) + 长连接复用后 5s 尖刺消失",
+  "badge": "取证波形",
+  "x_label": "观测时间",
+  "x_unit": "min",
+  "y_label": "DNS QPS (k) / 超时占比折算",
+  "y_unit": "k",
+  "series": [
+    {
+      "name": "实际发包 DNS QPS (k)",
+      "tone": "red",
+      "points": [
+        [
+          0,
+          12.0
+        ],
+        [
+          5,
+          12.0
+        ],
+        [
+          10,
+          12.0
+        ],
+        [
+          15,
+          12.0
+        ],
+        [
+          20,
+          12.0
+        ],
+        [
+          25,
+          12.0
+        ],
+        [
+          30,
+          12.0
+        ],
+        [
+          35,
+          12.0
+        ],
+        [
+          40,
+          12.0
+        ],
+        [
+          45,
+          2.4
+        ],
+        [
+          50,
+          2.4
+        ],
+        [
+          55,
+          2.4
+        ],
+        [
+          60,
+          2.4
+        ]
+      ]
+    },
+    {
+      "name": "5s DNS 超时占比 ×2.5 (%)",
+      "tone": "amber",
+      "style": "dashed",
+      "points": [
+        [
+          0,
+          9.5
+        ],
+        [
+          5,
+          11.25
+        ],
+        [
+          10,
+          9.5
+        ],
+        [
+          15,
+          11.25
+        ],
+        [
+          20,
+          9.5
+        ],
+        [
+          25,
+          11.25
+        ],
+        [
+          30,
+          9.5
+        ],
+        [
+          35,
+          11.25
+        ],
+        [
+          40,
+          9.5
+        ],
+        [
+          45,
+          0.03
+        ],
+        [
+          50,
+          0.03
+        ],
+        [
+          55,
+          0.03
+        ],
+        [
+          60,
+          0.03
+        ]
+      ]
+    }
+  ],
+  "zones": [
+    {
+      "x1": 0,
+      "x2": 45,
+      "label": "ndots:5 + UDP DNAT 竞态期",
+      "tone": "red"
+    }
+  ],
+  "thresholds": [
+    {
+      "axis": "x",
+      "value": 45,
+      "label": "切 ndots:2 + NodeLocal",
+      "tone": "green"
+    }
+  ],
+  "note": "tools/forensics.py dns_ndots_ports 确定性输出；精准 5000ms 延迟阶梯指向 UDP 丢包重试。"
+}

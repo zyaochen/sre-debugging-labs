@@ -1,0 +1,117 @@
+{
+  "type": "state_machine",
+  "title": "HBM 行重映射与训练集群防空烧闭环：从单比特纠错到自动驱逐恢复",
+  "subtitle": "将事后人工排障前移为 15 秒级自动化健康策略，把单卡 DBE 爆炸半径压缩到单步以内",
+  "badge": "防复发闭环",
+  "width": 1160,
+  "row_height": 165,
+  "states": [
+    {
+      "id": "healthy",
+      "label": "健康训练态",
+      "sub": "SBE 由 SECDED 硬件自纠",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "server"
+    },
+    {
+      "id": "dbe",
+      "label": "DBE / SDC 触发",
+      "sub": "Xid 48/95 或 pre-AR 拦截",
+      "row": 0,
+      "col": 1,
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "evict",
+      "label": "15s 熔断与驱逐",
+      "sub": "保现场 + Taint gpu-040",
+      "row": 0,
+      "col": 2,
+      "tone": "amber",
+      "icon": "bolt"
+    },
+    {
+      "id": "resume",
+      "label": "热备回滚续训",
+      "sub": "从 Step<4000 检查点恢复",
+      "row": 1,
+      "col": 0,
+      "tone": "blue",
+      "icon": "clock"
+    },
+    {
+      "id": "remap",
+      "label": "GPU Reset 行重映射",
+      "sub": "pending=1 -> 隔离坏行",
+      "row": 1,
+      "col": 1,
+      "tone": "purple",
+      "icon": "server"
+    },
+    {
+      "id": "rma",
+      "label": "RMA 硬件报修",
+      "sub": "failure=1 或 Xid 63/64 满",
+      "row": 1,
+      "col": 2,
+      "tone": "red",
+      "icon": "crash"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "healthy",
+      "to": "healthy",
+      "label": "单比特 SBE 硬件纠错",
+      "tone": "green"
+    },
+    {
+      "from": "healthy",
+      "to": "dbe",
+      "label": "双比特翻转 / 算子 SDC",
+      "tone": "red"
+    },
+    {
+      "from": "dbe",
+      "to": "evict",
+      "label": "DCGM 策略触发自动中止",
+      "tone": "amber"
+    },
+    {
+      "from": "evict",
+      "to": "resume",
+      "label": "作业换入热备节点续训",
+      "tone": "blue",
+      "curve": 24
+    },
+    {
+      "from": "evict",
+      "to": "remap",
+      "label": "隔离节点执行 GPU Reset",
+      "tone": "purple"
+    },
+    {
+      "from": "remap",
+      "to": "healthy",
+      "label": "dcgmi diag -r 3 通过回池",
+      "tone": "green",
+      "curve": -28
+    },
+    {
+      "from": "remap",
+      "to": "rma",
+      "label": "remapped_rows.failure=1",
+      "tone": "red"
+    }
+  ],
+  "guards_title": "防空烧三条硬不变量（Safety Guards）",
+  "guards": [
+    "1. DCGM Watch 实时订阅 Xid 48/63/64/79/94/95 与 Uncorrected ECC，命中即 Taint 节点并通知弹性调度器 15 秒内优雅停机。",
+    "2. 训练主循环在 AllReduce 前按 Rank 统计有限性（torch.isfinite），发现单卡 Inf/NaN 立刻阻断通信与 optimizer.step() 防止污染权重。",
+    "3. 发生 remapped_rows.pending=1 的节点严禁未经 GPU Reset 与 dcgmi diag -r 3 压测直接重新接单；若 failure=1 或重映射配额耗尽立即 RMA。"
+  ],
+  "note": "硬件行重映射需要复位 GPU 或重启节点后方才写入 HBM 备用行；在此之前坏页仍可能再次被新进程分配。"
+}

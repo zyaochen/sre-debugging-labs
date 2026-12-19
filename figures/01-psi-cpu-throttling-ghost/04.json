@@ -1,0 +1,96 @@
+{
+  "type": "state_machine",
+  "title": "CFS 带宽控制状态机：配额桶抽干、强制摘队与周期补桶闭环",
+  "subtitle": "内核 cfs_bandwidth 定时器以 100ms 为节拍在全局池与每核 cfs_rq 之间分配并回收配额",
+  "badge": "内核状态机",
+  "width": 1140,
+  "row_height": 170,
+  "states": [
+    {
+      "id": "running",
+      "label": "RUNNING 运行态",
+      "sub": "每核局部 slice > 0，线程占核执行",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "bolt"
+    },
+    {
+      "id": "refill",
+      "label": "LOCAL_REFILL 领切片",
+      "sub": "向全局 runtime 桶申请 5ms 切片",
+      "row": 0,
+      "col": 1,
+      "tone": "blue",
+      "icon": "clock"
+    },
+    {
+      "id": "throttled",
+      "label": "THROTTLED 整组冻结",
+      "sub": "移出调度域，递增 nr_throttled",
+      "row": 1,
+      "col": 1,
+      "tone": "red",
+      "icon": "zzz"
+    },
+    {
+      "id": "psi_wait",
+      "label": "PSI 排队累计",
+      "sub": "可运行线程滞留，推高 some avg10",
+      "row": 1,
+      "col": 0,
+      "tone": "amber",
+      "icon": "crash"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "running",
+      "to": "refill",
+      "label": "局部 5ms 耗尽",
+      "tone": "blue",
+      "curve": 40
+    },
+    {
+      "from": "refill",
+      "to": "running",
+      "label": "全局桶有余量",
+      "tone": "green",
+      "curve": 40
+    },
+    {
+      "from": "refill",
+      "to": "throttled",
+      "label": "全局 runtime 归零",
+      "tone": "red"
+    },
+    {
+      "from": "throttled",
+      "to": "psi_wait",
+      "label": "挂入节流链表",
+      "tone": "amber",
+      "curve": 40
+    },
+    {
+      "from": "psi_wait",
+      "to": "throttled",
+      "label": "等待周期结束",
+      "tone": "red",
+      "dashed": true,
+      "curve": 40
+    },
+    {
+      "from": "throttled",
+      "to": "running",
+      "label": "100ms hrtimer 补桶解冻",
+      "tone": "green",
+      "curve": -95
+    }
+  ],
+  "guards": [
+    "不变量 1：配额按多核核时叠加消耗，M 核并行将在 quota / M 挂钟时间内耗尽单周期全部预算",
+    "不变量 2：Linux 5.14 引入 cpu.max.burst 允许跨闲置周期借用结余配额，吸收短时微突发",
+    "不变量 3：unthrottle 瞬时唤醒整组线程，极易引发下一周期多线程并发惊群与连续撞墙"
+  ],
+  "note": "对应内核源码 kernel/sched/fair.c 中 assign_cfs_rq_runtime、throttle_cfs_rq 与 do_sched_cfs_period_timer 路径。"
+}

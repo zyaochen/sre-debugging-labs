@@ -1,0 +1,94 @@
+{
+  "type": "state_machine",
+  "title": "OverlayFS 写时复制与 POSIX 引用计数状态机：为何 unlink 后 inode 仍被钉死",
+  "subtitle": "只有目录项链接数 i_nlink 与内核文件句柄引用数双双归零，ext4 才会真正释放索引节点",
+  "badge": "内核状态机",
+  "width": 1160,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "lower",
+      "label": "LOWER 只读镜像层",
+      "sub": "多容器共享只读 inode",
+      "row": 0,
+      "col": 0,
+      "tone": "slate",
+      "icon": "server"
+    },
+    {
+      "id": "upper",
+      "label": "UPPER 活跃读写对象",
+      "sub": "i_nlink >= 1，占 upperdir inode",
+      "row": 0,
+      "col": 1,
+      "tone": "blue",
+      "icon": "bolt"
+    },
+    {
+      "id": "whiteout",
+      "label": "WHITEOUT 遮蔽字符设备",
+      "sub": "主次设备号 0/0，另占 1 inode",
+      "row": 1,
+      "col": 0,
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "orphan",
+      "label": "ORPHAN 已删未关孤儿",
+      "sub": "i_nlink=0 但 open_fds=1842",
+      "row": 1,
+      "col": 1,
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "freed",
+      "label": "RECLAIMED 真正回收",
+      "sub": "i_nlink=0 且 f_count=0，归还表位",
+      "row": 1,
+      "col": 2,
+      "tone": "green",
+      "icon": "crown"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "lower",
+      "to": "upper",
+      "label": "写修改触发 copy-up",
+      "tone": "blue"
+    },
+    {
+      "from": "lower",
+      "to": "whiteout",
+      "label": "删除只读层文件",
+      "tone": "amber"
+    },
+    {
+      "from": "upper",
+      "to": "orphan",
+      "label": "unlink 但进程持 fd",
+      "tone": "red"
+    },
+    {
+      "from": "upper",
+      "to": "freed",
+      "label": "unlink 且无句柄引用",
+      "tone": "green",
+      "curve": -35
+    },
+    {
+      "from": "orphan",
+      "to": "freed",
+      "label": "close() 或进程优雅退出",
+      "tone": "green"
+    }
+  ],
+  "guards": [
+    "不变量 1：OverlayFS 删除 lowerdir 文件不会减少 inode，反而在 upperdir 新建 0/0 字符设备 whiteout 占用 1 个新 inode",
+    "不变量 2：unlink(2) 只解除目录项并把 i_nlink 减 1；只要任一进程持有打开的 fd，inode 挂入 ext4 orphan list 永不归还",
+    "不变量 3：清理 361 万 upperdir 文件后，必须对 1842 个 deleted 句柄所属进程发优雅重载或重启信号才能闭环回收"
+  ],
+  "note": "对应 Linux VFS unlink(2) / iput_final 回收路径与 OverlayFS Documentation/filesystems/overlayfs.rst 语义。"
+}

@@ -1,0 +1,88 @@
+{
+  "type": "state_machine",
+  "title": "Webhook 鸡生蛋死锁状态机：Endpoints 归零如何锁死控制面自愈回路",
+  "subtitle": "当 Webhook 服务自身也受控于自己的 Fail 规则，维护排空即可把集群推入不可逆死循环",
+  "badge": "控制面状态机",
+  "width": 1140,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "normal",
+      "label": "NORMAL 正常准入",
+      "sub": "2 副本在线，准入耗时 12ms",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "bolt"
+    },
+    {
+      "id": "zero",
+      "label": "ENDPOINTS_ZERO 归零",
+      "sub": "drain 同时驱逐 2 副本，后端=<none>",
+      "row": 0,
+      "col": 1,
+      "tone": "amber",
+      "icon": "crash"
+    },
+    {
+      "id": "selflock",
+      "label": "SELF_LOCK 准入死锁",
+      "sub": "重建 injector 反被自己 Fail 拦截 10s",
+      "row": 1,
+      "col": 1,
+      "tone": "red",
+      "icon": "clock"
+    },
+    {
+      "id": "storm",
+      "label": "BACKOFF_PILEUP 堆积",
+      "sub": "318 Pod FailedCreate，错率 99.54%",
+      "row": 1,
+      "col": 0,
+      "tone": "red",
+      "icon": "zzz"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "normal",
+      "to": "zero",
+      "label": "排空维护节点(无 PDB/反亲和)",
+      "tone": "amber"
+    },
+    {
+      "from": "zero",
+      "to": "selflock",
+      "label": "RS 尝试重建 injector Pod",
+      "tone": "red"
+    },
+    {
+      "from": "selflock",
+      "to": "storm",
+      "label": "10s 超时拒单+全集群波及",
+      "tone": "red",
+      "curve": 45
+    },
+    {
+      "from": "storm",
+      "to": "selflock",
+      "label": "指数退避反复 POST /pods",
+      "tone": "amber",
+      "dashed": true,
+      "curve": 45
+    },
+    {
+      "from": "selflock",
+      "to": "normal",
+      "label": "打 namespaceSelector 豁免",
+      "tone": "green",
+      "curve": -95
+    }
+  ],
+  "guards": [
+    "不变量 1：任何 failurePolicy=Fail 的 Webhook 必须显式排除 kube-system 与自身所在命名空间",
+    "不变量 2：关键准入控制器必须配置 PodDisruptionBudget(minAvailable>=1) 与跨节点反亲和/拓扑分布约束",
+    "不变量 3：无外置网络依赖的校验与轻度变更优先迁移至进程内 Validating/MutatingAdmissionPolicy (CEL)"
+  ],
+  "note": "死锁环内不存在自动逃逸路径，必须由管理员外部 patch Webhook 配置打破循环依赖。"
+}

@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪假线索并锁定表满丢 SYN",
+  "subtitle": "每步终端采样只裁决一条互斥假设，快速穿透后端零日志迷雾直达 Netfilter 丢包点",
+  "badge": "假设树",
+  "width": 1140,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "偶发 1s/3s 建连超时且后端零日志",
+      "detail": "connect_p99=3012ms，backend_error_rate=0%",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "后端重启或 listen backlog 溢出？",
+      "detail": "nstat -az TcpExtListenOverflows && ss -lnt",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除 RH-1：后端队列与重启",
+      "detail": "ListenOverflows=0，零重启，SYN 未达后端",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "安全组或防火墙 ACL 误封来源 IP？",
+      "detail": "tcpdump 比对同源 IP 后续重传结果",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除 RH-2：静态 ACL 拒绝",
+      "detail": "10.20.1.8 重传 SYN 后成功建连，非规则封禁",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "网关网卡 Ring Buffer 丢包？",
+      "detail": "ethtool -S eth0 && /proc/net/dev",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除 RH-3：驱动与物理层丢帧",
+      "detail": "rx_dropped=0，eth0 已完整捕获 3 次 SYN",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：nf_conntrack 表满与桶冲突",
+      "detail": "262053/262144 (99.97%)，insert_failed=17895",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "溢出计数为 0",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "包死在网络中途",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "同 IP 间歇可通",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "属概率性随机丢包",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "网卡零丢帧",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "查 sysctl 与 conntrack -S",
+      "tone": "red"
+    }
+  ],
+  "note": "切忌只因后端零报错就反复查防火墙工单或重启后端进程，1s/3s 阶梯延迟直指 TCP SYN 静默丢包。"
+}

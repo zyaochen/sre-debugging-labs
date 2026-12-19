@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：Redis fork 与 BigKey 四阶治理路径",
+  "subtitle": "先冻结易失现场再摘除主库 RDB 与热点 BigKey 冲击，最终以无 THP、备库落盘和分片架构根治",
+  "badge": "处置路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜止血保全",
+      "title": "先采易失快照，严禁盲目重启",
+      "problem": "直接重启会抹除 LATENCY/SLOWLOG 与内存大页分布，RDB 结束后 smaps 脏页也会瞬间消失",
+      "breakthrough": "30 秒固化 INFO/LATENCY/SLOWLOG/smaps/ethtool，随后在主库停用 save 与整点 cron BGSAVE",
+      "new_pain": "主库停做 RDB 快照后需确认备库持久化接管，避免整集群丧失冷备恢复点",
+      "tone": "red"
+    },
+    {
+      "era": "1–5 分钟｜削峰隔离",
+      "title": "隔离 HGETALL 定时任务并关 THP",
+      "problem": "整点榜单任务对 148 万成员执行全量 HGETALL，且宿主机 THP=[always] 持续放大写时复制",
+      "breakthrough": "将定时读切往只读备库或打散调度，同时宿主机写 sysfs THP=never 阻断新大页分配",
+      "new_pain": "运行中进程已折叠的 2MB 匿名大页不会立刻拆回 4KB，需待维护窗主从切换滚动生效",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜拓扑迁移",
+      "title": "持久化下沉备库并控单实例内存",
+      "problem": "38.4GB 单体大内存实例即使关闭 THP，fork() 仍需拷贝约 78MB 4KB 页表并阻塞数十毫秒",
+      "breakthrough": "主库仅保留低成本复制，备库承担 RDB/AOF（启用 preamble 与无盘复制），按 10–16GB 水平拆片",
+      "new_pain": "分片扩容涉及跨槽键迁移与客户端路由改造，需配合双写校验与灰度切流",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜结构根治",
+      "title": "BigKey 分桶、HSCAN/UNLINK 与前置告警",
+      "problem": "百万级巨型 Hash 随时会因误调 HGETALL 或同步 DEL 再次引发百毫秒单线程冰冻",
+      "breakthrough": "拆桶分片并改用 HSCAN 分批迭代，开启 lazyfree 与 UNLINK，接入 fork/COW/THP 合规告警",
+      "new_pain": "需建立上线前大 Key 巡检与宿主机基线巡检门禁，防止新扩容节点重新默认开启 THP",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "取证红线",
+      "text": "smaps_rollup 的 Private_Dirty 仅在 RDB 子进程存活期间冲高，务必在 BGSAVE 窗口内抓取",
+      "tone": "amber"
+    },
+    {
+      "title": "前置告警",
+      "text": "latest_fork_usec > 50ms、THP 非 never 或单 Key 元素数 > 1 万应早于 P99 飙升报警",
+      "tone": "teal"
+    }
+  ],
+  "note": "关闭宿主机 THP 后须写入启动参数（transparent_hugepage=never）并配合 Redis 7+ disable-thp yes 防漂移。"
+}

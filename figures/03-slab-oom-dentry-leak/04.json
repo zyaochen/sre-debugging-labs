@@ -1,0 +1,89 @@
+{
+  "type": "state_machine",
+  "title": "dentry 负缓存生命周期与 cgroups v1 kmem 内核内存孤岛状态机",
+  "subtitle": "负 dentry 本属可回收缓存，但在目录引用钉住与 cgroups v1 每组独占 Slab 碎片叠加下退化为不可回收孤岛",
+  "badge": "内核状态机",
+  "width": 1160,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "neg_alloc",
+      "label": "NEG_ALLOC 负缓存创建",
+      "sub": "d_inode=NULL，占 192B SLUB 槽位",
+      "row": 0,
+      "col": 0,
+      "tone": "blue",
+      "icon": "bolt"
+    },
+    {
+      "id": "lru_reclaim",
+      "label": "LRU_RECLAIM 可回收队列",
+      "sub": "计入 SReclaimable，等待 shrinker 扫描",
+      "row": 0,
+      "col": 1,
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "pinned_island",
+      "label": "PINNED_ISLAND 孤岛钉死",
+      "sub": "v1 僵尸 memcg/活跃引用锁死 4KiB 页",
+      "row": 1,
+      "col": 1,
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "reclaimed",
+      "label": "RECLAIMED 缩容归还",
+      "sub": "整页清空后还回伙伴系统释放内存",
+      "row": 1,
+      "col": 0,
+      "tone": "green",
+      "icon": "server"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "neg_alloc",
+      "to": "lru_reclaim",
+      "label": "dput() 引用归零入 LRU",
+      "tone": "amber",
+      "curve": 35
+    },
+    {
+      "from": "neg_alloc",
+      "to": "pinned_island",
+      "label": "目录树/外部名/v1 kmem 钉住",
+      "tone": "red",
+      "curve": 35
+    },
+    {
+      "from": "lru_reclaim",
+      "to": "pinned_island",
+      "label": "4KiB 页内混入未释对象",
+      "tone": "red"
+    },
+    {
+      "from": "lru_reclaim",
+      "to": "reclaimed",
+      "label": "vfs_cache_pressure / drop_caches=2",
+      "tone": "green",
+      "curve": -35
+    },
+    {
+      "from": "pinned_island",
+      "to": "reclaimed",
+      "label": "迁 v2 obj_cgroup 或清源排空",
+      "tone": "teal",
+      "dashed": true,
+      "curve": 45
+    }
+  ],
+  "guards": [
+    "不变量 1：一个 4KiB SLUB 页装 21 个 192B dentry；只要同页内残存 1 个活跃对象，整页就无法归还伙伴系统",
+    "不变量 2：cgroups v1 按 memcg 独占 Slab 缓存页，容器销毁后若留存 1 条 dentry 即形成僵尸 memcg 孤岛",
+    "不变量 3：Linux 5.9+ cgroups v2 采用对象级 obj_cgroup 共享 Slab，彻底解耦 Slab 页与单容器生命周期"
+  ],
+  "note": "对应内核 fs/dcache.c（prune_dcache_sb）、mm/slub.c 与 mm/memcontrol.c 回收路径。"
+}

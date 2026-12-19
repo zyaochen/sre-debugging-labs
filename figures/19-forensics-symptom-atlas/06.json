@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "SRE 编外五部曲职责分工与 12 本正传双向知识闭环矩阵",
+  "subtitle": "从一线终端取证（DBG）出发，向上串联历史复盘、评审推演、形式化验证、算法演进与 12 本正传底座",
+  "badge": "体系全景",
+  "width": 1160,
+  "name_col_title": "编外专著（代号）",
+  "name_col_width": 196,
+  "columns": [
+    "核心问题视角",
+    "主力交付物与验证载体",
+    "何时优先查阅本书",
+    "主要回链的 12 本正传底座"
+  ],
+  "col_weights": [1.0, 1.15, 1.0, 1.15],
+  "rows": [
+    {
+      "name": "生产故障现场取证",
+      "subtitle": "sre-debugging-labs (DBG)",
+      "badge": "本书 · 一线终端",
+      "tone": "blue",
+      "cells": [
+        "告警响起前 15 分钟如何不重启、不误判、用命令行破案",
+        "18 起六域排障实录 + tools/forensics.py 确定性取证引擎",
+        "P0/P1 值班现场、排查假线索、演练终端只读保全与证伪",
+        "SYS、NET、RT、DATA、PLT、AI、OBS（底层计数器与机制）"
+      ]
+    },
+    {
+      "name": "世界级事故解剖录",
+      "subtitle": "outage-anatomy (PM)",
+      "badge": "宏观级联复盘",
+      "tone": "red",
+      "cells": [
+        "微小触发如何借 12 类放大器酿成小时级全球灾难",
+        "22 起 2012-2025 真实公开事故档案 + 独立复算脚本",
+        "写根因复盘、审视多活孤岛、警惕配置秒推与监控自依赖",
+        "CTL、EDGE、FAC、OBS、PLT、SEC（全域韧性与恢复链）"
+      ]
+    },
+    {
+      "name": "架构评审与故障推演",
+      "subtitle": "sre-review-drills (DRILL)",
+      "badge": "事前桌面推演",
+      "tone": "amber",
+      "cells": [
+        "上线前如何用 50 道架构红队题逼出单点与亚稳态隐患",
+        "10 大专题 50 道高难推演题 + 评分校准矩阵",
+        "重大变更评审、晋升答辩、架构红蓝对抗与容灾演练设计",
+        "SRE、CTL、DATA、NET、PLT、AI（架构设计边界）"
+      ]
+    },
+    {
+      "name": "形式化验证与仿真",
+      "subtitle": "reliability-verification (VER)",
+      "badge": "数学与仿真证明",
+      "tone": "purple",
+      "cells": [
+        "并发协议与重连风暴能否用 TLA+ 与 DES 提前证明无死锁",
+        "9 套 CI 真跑 TLA+ 规约 + 10 组离散事件仿真模型",
+        "验证租约切主、限流熔断、连接池队头阻塞与重试亚稳态",
+        "CTL、DATA、NET、RT、AI（定量队列与安全不变量）"
+      ]
+    },
+    {
+      "name": "分布式算法演进录",
+      "subtitle": "distributed-algorithms (DIST)",
+      "badge": "理论与协议基石",
+      "tone": "teal",
+      "cells": [
+        "共识、时钟、复制与分区容错协议为何演进成今天的形态",
+        "24 篇协议演进脉络 + 23 组交互仿真与 Mini-DST",
+        "理解 Raft/Paxos、MVCC、一致性哈希与分布式协调根基",
+        "DATA、CTL、NET、SYS（分布式底座理论谱系）"
+      ]
+    }
+  ],
+  "note": "闭环路径：在 DBG 现场破案止血 → 去 12 本正传补足系统原理 → 用 PM 对照全球放大器 → 用 VER 建模验证 → 在 DRILL 演练防线。"
+}

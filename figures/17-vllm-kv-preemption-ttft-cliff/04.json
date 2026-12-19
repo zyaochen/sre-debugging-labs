@@ -1,0 +1,96 @@
+{
+  "type": "state_machine",
+  "title": "vLLM 调度器 Preemption 重算正反馈状态机：显存撞线到 TTFT 12 倍悬崖闭环",
+  "subtitle": "物理 KV Block 归零触发 LIFO 驱逐，被踢请求以 4096 Token 全量重算反噬新请求 Prefill 算力",
+  "badge": "调度状态机",
+  "width": 1160,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "steady",
+      "label": "STEADY 稳态批处理",
+      "sub": "KV < 85%，TTFT ≈ 190ms",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "bolt"
+    },
+    {
+      "id": "kv_cap",
+      "label": "KV_SATURATED 99.4%",
+      "sub": "空闲物理 Block 归零，Decode 申请失败",
+      "row": 0,
+      "col": 1,
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "recompute",
+      "label": "RECOMPUTE 驱逐重算",
+      "sub": "LIFO 踢出 4096 Token，+94 次/分",
+      "row": 1,
+      "col": 1,
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "cliff",
+      "label": "TTFT_CLIFF 排队悬崖",
+      "sub": "Pending=64，TTFT 飙升至 2380ms",
+      "row": 1,
+      "col": 0,
+      "tone": "purple",
+      "icon": "zzz"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "steady",
+      "to": "kv_cap",
+      "label": "Prefix 失效+QPS>26",
+      "tone": "amber",
+      "curve": 45
+    },
+    {
+      "from": "kv_cap",
+      "to": "steady",
+      "label": "限流或恢复 Prefix 复用",
+      "tone": "green",
+      "curve": 45
+    },
+    {
+      "from": "kv_cap",
+      "to": "recompute",
+      "label": "无空闲 Block 分配",
+      "tone": "red"
+    },
+    {
+      "from": "recompute",
+      "to": "cliff",
+      "label": "重算吞噬 35% Prefill",
+      "tone": "purple",
+      "curve": 45
+    },
+    {
+      "from": "cliff",
+      "to": "recompute",
+      "label": "被踢请求重新排队再入场",
+      "tone": "red",
+      "dashed": true,
+      "curve": 45
+    },
+    {
+      "from": "cliff",
+      "to": "kv_cap",
+      "label": "新老请求叠加持续打满",
+      "tone": "amber",
+      "curve": -95
+    }
+  ],
+  "guards": [
+    "不变量 1：每增加 1 次 4096-Token 重算，等价挤占约 2–4 个新请求的 Prefill 计算窗口，呈强正反馈",
+    "不变量 2：SWAP 模式虽免重算但受限于 PCIe 带宽与 CPU 内存，高并发下同样会拖慢主循环",
+    "不变量 3：只有令有效并发需求（QPS × 有效 KV/请求）跌回物理 Block 安全水位以下，循环才会打破"
+  ],
+  "note": "对应 vLLM 调度器 _schedule_running -> _preempt_by_recomputation 与 _preempt_by_swap 路径。"
+}

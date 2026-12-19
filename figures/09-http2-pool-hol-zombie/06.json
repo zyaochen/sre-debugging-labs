@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：HTTP/2 长连接僵死四阶治理路径",
+  "subtitle": "先保留套接字与连接池现场再优雅拆旧链，随后补齐探活、寿命轮换与 L7 均衡四层防线",
+  "badge": "治理路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜止血保全",
+      "title": "先固化套接字现场，再重建连接池",
+      "problem": "盲目重启 BFF 会瞬间销毁 fd=47 套接字与流表，永久丢失 1184s 僵尸铁证",
+      "breakthrough": "30 秒落盘 ss -tinp、h2_pool_stats、tcpdump 与协程栈，再触发连接池回收或摘流滚动",
+      "new_pain": "人工回收只能解除当次僵局，下次下游闪断仍可能重新粘滞在单一劣化路径上",
+      "tone": "red"
+    },
+    {
+      "era": "1–15 分钟｜客户端探活",
+      "title": "启用 ReadIdleTimeout 与 PingTimeout",
+      "problem": "缺少应用层心跳时，只要 TCP 处于 ESTAB 态，运行时便默认旧连接依然可用",
+      "breakthrough": "配置 ReadIdleTimeout=15s、PingTimeout=5s 与严格单请求 Context Deadline，秒级剔除黑洞连接",
+      "new_pain": "探活只杀黑洞连接，无法把健康但长期不均的 HTTP/2 连接迁移到新扩容 Pod",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜寿命轮换",
+      "title": "服务端配置 MaxConnectionAge + GOAWAY",
+      "problem": "L4 VIP 下的 HTTP/2 长连接天然与扩容弹性冲突，新 Pod 上线后长期承接零流量",
+      "breakthrough": "服务端启用 MaxConnectionAge（加随机抖动）与 Envoy max_connection_duration 优雅驱逐",
+      "new_pain": "短寿命连接会略微增加 TLS 握手开销，需结合抖动窗口防全量同时重连",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜架构升维",
+      "title": "东西向切 L7 均衡，弱网演进 HTTP/3",
+      "problem": "单条 TCP 字节流上的多路复用天生受限于传输层队头阻塞与 L4 粘滞",
+      "breakthrough": "服务间采用 Envoy / 客户端 L7 按请求负载均衡；高丢包跨区链路评估 QUIC HTTP/3 独立流",
+      "new_pain": "L7 代理与客户端发现需引入服务发现控制面与连接池指标监控闭环",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "取证红线",
+      "text": "kill/restart 前先抓 ss -tinp 与 h2_pool_stats，否则 ESTAB 零窗与 100/100 流证据清零",
+      "tone": "amber"
+    },
+    {
+      "title": "前置告警",
+      "text": "监控 active_streams/max_streams > 70% 与 oldest_stream_age_s > 60s，早于 504 预警",
+      "tone": "teal"
+    }
+  ],
+  "note": "长效防御需客户端探活、服务端优雅寿命上限与 L7 负载均衡协同配合，单改一项仍留盲区。"
+}

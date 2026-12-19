@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：dentry Slab 泄漏四阶治理路径",
+  "subtitle": "严禁先盲目 drop_caches 或重启抹除现场；按保全取证、止血降压、堵漏升级与前置告警四阶闭环治理",
+  "badge": "处置路径",
+  "width": 1160,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜保全止血",
+      "title": "固化 Slab 与 d_alloc 证据后排空隔离",
+      "problem": "直接 echo 2 > drop_caches 或重启会抹平现场，且钉死的 66.81GiB 孤岛清不掉",
+      "breakthrough": "30 秒抓取 meminfo、slabinfo、dmesg 与 5 秒 bpftrace，再切流排空或临时释放可回收页",
+      "new_pain": "若未找到制造负 dentry 的探针进程，节点摘流恢复后两周仍会再次爬满 79GiB",
+      "tone": "red"
+    },
+    {
+      "era": "1–15 分钟｜堵住源头",
+      "title": "关闭 NSS 路径测速并替换老旧 libcurl",
+      "problem": "旧版 libcurl/NSS 未设 NSS_SDB_USE_CACHE 时，每次 HTTPS 请求探测大量不存在路径",
+      "breakthrough": "在容器镜像与 systemd 环境注入 NSS_SDB_USE_CACHE=yes，并规划升级至 OpenSSL 后端",
+      "new_pain": "已钉死在 cgroups v1 僵尸组中的 dentry 孤岛不会随环境变量生效立即归零",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜内核换代",
+      "title": "迁移 cgroups v2 并调优回收权重",
+      "problem": "cgroups v1 per-memcg 独占 Slab 缓存导致跨容器页碎片率高、僵尸 memcg 长期滞留",
+      "breakthrough": "升级 Linux 5.9+ 启用 cgroups v2 对象级 Slab 计量，按业务模型评估 vm.vfs_cache_pressure",
+      "new_pain": "vfs_cache_pressure 过高会伤害高频文件元数据命中率，需在压测集群找平衡点",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜前置防线",
+      "title": "接入 Slab 占比与 dentry 斜率预警",
+      "problem": "只监控进程 RSS 与容器内存上限，对宿主机内核 Slab 慢性爬坡长达 14 天完全失明",
+      "breakthrough": "配置 Slab > 25% MemTotal、SUnreclaim > 10% 与日增幅告警，提前 10 天拦截",
+      "new_pain": "需配合节点定期内核基线巡检与镜像底座 CVE/TLS 后端门禁防止老组件回流",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "取证红线",
+      "text": "严禁在抓取 /proc/slabinfo 与 bpftrace d_alloc 前执行 drop_caches 或重启",
+      "tone": "amber"
+    },
+    {
+      "title": "前置告警",
+      "text": "Slab / MemTotal > 25% 或连续 3 天单调净增 > 2GiB/天即发预警",
+      "tone": "teal"
+    }
+  ],
+  "note": "长效治理需同时覆盖应用层（停止制造海量唯一负路径）与内核层（cgroups v2 共享 Slab 回收）。"
+}

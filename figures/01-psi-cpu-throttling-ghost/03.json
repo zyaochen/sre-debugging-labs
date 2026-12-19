@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "分钟均值监控为何失明：五维信号对照拆穿 35% 空闲假象",
+  "subtitle": "时间窗口平均化会抹平 100ms 周期内的硬冻结，只有内核节流计数器与 PSI 还原排队真相",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测信号",
+  "name_col_width": 175,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判陷阱",
+    "真实内核语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.1, 1.15, 1.55, 0.8],
+  "rows": [
+    {
+      "name": "宿主机利用率",
+      "subtitle": "mpstat / loadavg",
+      "badge": "假象",
+      "tone": "slate",
+      "cells": [
+        "busy 35.09% / idle 65.02%",
+        "64 核负载仅 11.24，算力富裕",
+        "只反映整机总量，无法体现单容器配额硬切",
+        "低（易误导）"
+      ]
+    },
+    {
+      "name": "容器平均 CPU",
+      "subtitle": "1 分钟聚合均值",
+      "badge": "失真",
+      "tone": "amber",
+      "cells": [
+        "1.35 / 2.0 核（67.5%）",
+        "距离 2 核上限还有三成余量",
+        "60 秒均摊 14ms 峰值与 86ms 冻结，抹平锯齿",
+        "低（掩盖峰值）"
+      ]
+    },
+    {
+      "name": "cpu.stat 节流",
+      "subtitle": "nr_throttled / usec",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "370/600（61.7%），25.31s",
+        "默认面板常未配告警阈值",
+        "超六成 100ms 周期配额归零，均冻 68.4ms",
+        "极高（直接）"
+      ]
+    },
+    {
+      "name": "PSI cpu.pressure",
+      "subtitle": "some avg10 / avg60",
+      "badge": "铁证",
+      "tone": "purple",
+      "cells": [
+        "avg10=44.0%，avg60=38.2%",
+        "团队尚未接入 PSI 指标体系",
+        "44% 挂钟时间存在可运行线程干等 CPU",
+        "极高（定量）"
+      ]
+    },
+    {
+      "name": "应用与下游探针",
+      "subtitle": "jstat / RPC P99",
+      "badge": "排错锚",
+      "tone": "green",
+      "cells": [
+        "FGC=0，YGC 12.7ms，RPC 8.4ms",
+        "Metaspace 92.1% 易引开注意力",
+        "彻底证伪 GC 与下游慢，将耗时锁定在调度层",
+        "高（排除依据）"
+      ]
+    }
+  ],
+  "note": "所有数据均来自 tools/forensics.py psi_throttling --seed 42 输出与 P1 告警现场快照。"
+}

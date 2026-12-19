@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "GC 面板为何绿灯却全局冻屏：五维取证信号拆穿 16.4ms 假象",
+  "subtitle": "传统 JMX 只度量安全点内部回收时长，只有统一安全点日志与超时栈暴露 TTSP 真凶",
+  "badge": "信号对照",
+  "width": 1160,
+  "name_col_title": "观测维度",
+  "name_col_width": 180,
+  "columns": [
+    "故障现场实测",
+    "直觉误判陷阱",
+    "真实运行时语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.15, 1.15, 1.5, 0.8],
+  "rows": [
+    {
+      "name": "JMX GC 停顿",
+      "subtitle": "GarbageCollectorMXBean",
+      "badge": "盲区",
+      "tone": "slate",
+      "cells": [
+        "G1 Pause Young 16.4ms",
+        "停顿不足 20ms，排除 JVM 问题",
+        "仅记录 At safepoint，完全漏算 TTSP 冻结",
+        "低（漏算 99.1%）"
+      ]
+    },
+    {
+      "name": "统一安全点日志",
+      "subtitle": "-Xlog:safepoint=info",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "Reaching 1834.17ms / Total 1850.6ms",
+        "默认未开 info 级日志常被忽略",
+        "精确切分入点等待、清理与执行三段耗时",
+        "极高（直接）"
+      ]
+    },
+    {
+      "name": "安全点超时栈",
+      "subtitle": "+SafepointTimeout",
+      "badge": "抓凶",
+      "tone": "purple",
+      "cells": [
+        "batch-scorer-3 跑满 1834ms",
+        "高并发误以为全池死锁或锁竞争",
+        "点名 MatrixScorer.dotProductIntLoop 拒进点",
+        "极高（定线程）"
+      ]
+    },
+    {
+      "name": "JVM 启动参数",
+      "subtitle": "jcmd VM.flags",
+      "badge": "根因",
+      "tone": "amber",
+      "cells": [
+        "-XX:-UseCountedLoopSafepoints",
+        "历史调优遗留参数无人核对",
+        "显式关闭 C2 计数循环回边轮询与 Strip Mining",
+        "极高（可复现）"
+      ]
+    },
+    {
+      "name": "宿主机磁盘/CPU",
+      "subtitle": "iostat / cpu.stat",
+      "badge": "排错锚",
+      "tone": "green",
+      "cells": [
+        "iowait < 0.2%，无 CFS 节流",
+        "误把写 gc.log 停顿当作主因",
+        "证伪底层存储与调度抢占，锁死进程内 JIT",
+        "高（排除依据）"
+      ]
+    }
+  ],
+  "note": "全部字段与 tools/forensics.py jvm_ttsp_freeze --seed 42 实测帧及 P1 告警快照严格对齐。"
+}

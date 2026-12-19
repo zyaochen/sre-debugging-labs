@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：apiserver 全量 LIST 风暴四阶治理路径",
+  "subtitle": "先保全指标与审计现场再切断异常 SA，随后以 Informer 缓存、APF 隔离与流式 LIST 彻底闭环",
+  "badge": "处置路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜保全止血",
+      "title": "抓取三组证据后缩容 finops:cost-sync 至 0",
+      "problem": "直接重启 kube-apiserver 不仅清空 /metrics 计数器，还会引发全集群 Watch 重连雪崩",
+      "breakthrough": "30 秒落盘 /metrics、audit.log 与 etcd 状态，随后缩容异常控制器立降 6.91 GiB/s 分配",
+      "new_pain": "若异常 SA 来自外部 CI 或集群外进程，仅缩容本地 Deployment 无法完全掐断流量",
+      "tone": "red"
+    },
+    {
+      "era": "1–5 分钟｜租户隔离",
+      "title": "注入专用 FlowSchema 与低配额优先级",
+      "problem": "所有普通 ServiceAccount 默认共用 workload-low，单一坏邻居即可把同级队列拖进 429",
+      "breakthrough": "为 finops:cost-sync 绑定独立 FlowSchema 与极低 Seat 上限，把爆炸半径锁死在单租户内",
+      "new_pain": "静态黑名单规则只能拦截已知异常账号，无法防止下一次新控制器带着同类代码上线",
+      "tone": "amber"
+    },
+    {
+      "era": "短期修复｜客户端重构",
+      "title": "改用 SharedInformer 与分页或 WatchList",
+      "problem": "30 秒定时 goroutine 池裸调 Client.Pods().List(limit=0)，把增量状态拉取做成全量搬运",
+      "breakthrough": "切换 SharedIndexInformer（初始 LIST 后转 Watch），使 LIST QPS 从 11.5/s 降至 0.01/s",
+      "new_pain": "仍需在代码评审与准入阶段约束第三方组件与自研脚本的裸 LIST 调用",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜控制面防线",
+      "title": "接入大载荷告警与 KEP-3157 / KEP-2340",
+      "problem": "只盯总 QPS 与 CPU 的控制面大盘对低 QPS、高字节的 LIST 内存放大天然失明",
+      "breakthrough": "部署 LIST 响应字节与 APF 拒绝告警，按集群版本启用 Streaming LIST 与缓存一致读",
+      "new_pain": "升级特性门控前需同步验证旧版 client-go 兼容性与 GOMEMLIMIT 软上限配置",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "取证红线",
+      "text": "严禁盲目重启 apiserver 或对健康 etcd 做 defrag：先保 /metrics 与 audit.log 铁证",
+      "tone": "amber"
+    },
+    {
+      "title": "黄金判据",
+      "text": "apiserver_request_total{verb=\"LIST\"} 叠加 APF 拒绝数爬升，优先用 jq 按 user 聚合 audit.log",
+      "tone": "teal"
+    }
+  ],
+  "note": "控制面容量设计必须按「单次对象字节 × 并发 LIST 速率 × 序列化系数」核算，而非只看裸 QPS。"
+}

@@ -1,0 +1,130 @@
+{
+  "type": "series_plot",
+  "title": "单卡 Xid 48 ECC 双比特错误经 1 次 AllReduce 污染全部 512 卡",
+  "subtitle": "step=4000 前 Loss 与 Grad Norm 平稳收敛；step=4000 瞬间跳变至 NaN（图中以 9.8 截断标示）",
+  "badge": "取证波形",
+  "x_label": "训练步数",
+  "x_unit": "step",
+  "y_label": "Loss / Grad Norm（9.8 表示 NaN）",
+  "y_unit": "",
+  "series": [
+    {
+      "name": "Global Loss",
+      "tone": "red",
+      "points": [
+        [
+          3940,
+          2.141
+        ],
+        [
+          3950,
+          2.123
+        ],
+        [
+          3960,
+          2.112
+        ],
+        [
+          3970,
+          2.099
+        ],
+        [
+          3980,
+          2.079
+        ],
+        [
+          3990,
+          2.062
+        ],
+        [
+          4000,
+          9.8
+        ],
+        [
+          4010,
+          9.8
+        ],
+        [
+          4020,
+          9.8
+        ],
+        [
+          4030,
+          9.8
+        ],
+        [
+          4040,
+          9.8
+        ]
+      ]
+    },
+    {
+      "name": "Global Grad Norm",
+      "tone": "blue",
+      "style": "dashed",
+      "points": [
+        [
+          3940,
+          0.4
+        ],
+        [
+          3950,
+          0.41
+        ],
+        [
+          3960,
+          0.43
+        ],
+        [
+          3970,
+          0.4
+        ],
+        [
+          3980,
+          0.4
+        ],
+        [
+          3990,
+          0.42
+        ],
+        [
+          4000,
+          9.8
+        ],
+        [
+          4010,
+          9.8
+        ],
+        [
+          4020,
+          9.8
+        ],
+        [
+          4030,
+          9.8
+        ],
+        [
+          4040,
+          9.8
+        ]
+      ]
+    }
+  ],
+  "zones": [
+    {
+      "x1": 3995,
+      "x2": 4040,
+      "label": "NaN 污染空烧期",
+      "tone": "red"
+    }
+  ],
+  "thresholds": [
+    {
+      "axis": "x",
+      "value": 4000,
+      "label": "gpu-040 Xid 48 DBE",
+      "tone": "amber"
+    }
+  ],
+  "note": "tools/forensics.py gpu_xid_ecc_nan 确定性输出；部署 Xid 熔断与 pre-AllReduce 有限性检查后 15s 自动隔离。"
+}

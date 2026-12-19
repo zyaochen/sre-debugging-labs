@@ -1,0 +1,73 @@
+{
+  "type": "matrix_diff",
+  "title": "五维现场信号对照：拆穿「调度器卡死」与「集群缺资源」表象",
+  "subtitle": "把告警表象与终端实测放在同一张对照表里，迅速识别真正的控制面卡点",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "取证维度",
+  "name_col_width": 210,
+  "col_weights": [1.0, 1.3, 1.2],
+  "columns": [
+    "值班直觉误判",
+    "终端取证真实输出",
+    "对根因的决定性指向"
+  ],
+  "rows": [
+    {
+      "name": "ReplicaSet 事件流",
+      "subtitle": "kubectl get events",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "误以为 Pod 停在 Pending 等调度",
+        "FailedCreate: failed calling webhook inject.sec.io (10s)",
+        "请求死在 Mutating 准入，Pod 根本没写进 etcd"
+      ]
+    },
+    {
+      "name": "Webhook 规则配置",
+      "subtitle": "mutatingwebhookconfiguration",
+      "badge": "根因",
+      "tone": "red",
+      "cells": [
+        "以为只拦截业务命名空间",
+        "failurePolicy=Fail, namespaceSelector={}, timeoutSeconds=10",
+        "空选择器匹配全集群，含 security-sys 与 kube-system"
+      ]
+    },
+    {
+      "name": "注入器 Service 后端",
+      "subtitle": "kubectl get endpoints",
+      "badge": "死锁",
+      "tone": "amber",
+      "cells": [
+        "以为平台基础组件默认高可用",
+        "sidecar-injector ENDPOINTS=<none> (AGE 180d)",
+        "全部 2 副本同驻被排空节点，无 PDB 与反亲和护航"
+      ]
+    },
+    {
+      "name": "kube-scheduler 状态",
+      "subtitle": "kube-system 控制面",
+      "badge": "假线索",
+      "tone": "green",
+      "cells": [
+        "RH-1：调度器卡死或选主丢失",
+        "kube-scheduler-cp-01  1/1 Running  0 restarts  42d",
+        "调度器健康且队列为空，排除调度层故障"
+      ]
+    },
+    {
+      "name": "集群节点剩余算力",
+      "subtitle": "Allocatable vs Requests",
+      "badge": "假线索",
+      "tone": "blue",
+      "cells": [
+        "RH-2：排空 2 节点后容量打满",
+        "剩余可分配 CPU 与内存均超过 40%，无资源不足事件",
+        "排除容量瓶颈，问题纯属控制面逻辑自锁"
+      ]
+    }
+  ],
+  "note": "五维信号交叉印证：只有同时存在 Endpoints=0、failurePolicy=Fail 与未豁免自身命名空间，才会引爆全局自锁。"
+}

@@ -1,0 +1,138 @@
+{
+  "type": "spacetime",
+  "title": "60 秒攒脏与 8 秒同步写回：96 个线程撞上 51.2 GiB 硬线时序",
+  "subtitle": "256 GiB 主机沿用 dirty_ratio=20；前 45s 拷贝入内存极快，越过 51.2 GiB 后全员转入 D 状态冻结",
+  "badge": "时间线",
+  "width": 1140,
+  "lane_height": 102,
+  "nodes": [
+    {
+      "id": "ingestd",
+      "label": "ingestd 写线程",
+      "role": "96 并发写日志",
+      "tone": "blue",
+      "icon": "server"
+    },
+    {
+      "id": "pcache",
+      "label": "Page Cache 脏页",
+      "role": "硬线 51.2 GiB",
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "flush",
+      "label": "bdi-flush 回写",
+      "role": "后台线 25.6 GiB",
+      "tone": "teal",
+      "icon": "bolt"
+    },
+    {
+      "id": "nvme",
+      "label": "NVMe blk-mq",
+      "role": "持续 3.2 GB/s",
+      "tone": "red",
+      "icon": "server"
+    }
+  ],
+  "messages": [
+    {
+      "from": "ingestd",
+      "to": "pcache",
+      "t1": 0.4,
+      "t2": 1.3,
+      "label": "0.9 GB/s 缓冲写 (18ms)",
+      "tone": "blue"
+    },
+    {
+      "from": "pcache",
+      "to": "flush",
+      "t1": 2.0,
+      "t2": 2.9,
+      "label": "越过 25.6 GiB 唤醒后台回写",
+      "tone": "teal"
+    },
+    {
+      "from": "pcache",
+      "to": "ingestd",
+      "t1": 4.2,
+      "t2": 5.0,
+      "label": "达 51.54 GiB 强制节流",
+      "tone": "red",
+      "dashed": true
+    },
+    {
+      "from": "flush",
+      "to": "nvme",
+      "t1": 5.4,
+      "t2": 6.4,
+      "label": "14.1 GiB 在途刷盘打满队列",
+      "tone": "amber"
+    },
+    {
+      "from": "nvme",
+      "to": "pcache",
+      "t1": 8.6,
+      "t2": 9.4,
+      "label": "排空 ~25 GiB 积压完成",
+      "tone": "green"
+    },
+    {
+      "from": "pcache",
+      "to": "ingestd",
+      "t1": 9.6,
+      "t2": 10.4,
+      "label": "解除阻塞瞬间恢复 18ms",
+      "tone": "green"
+    }
+  ],
+  "events": [
+    {
+      "node": "pcache",
+      "t": 1.9,
+      "label": "Dirty=25.6 GiB",
+      "tone": "teal",
+      "kind": "commit"
+    },
+    {
+      "node": "pcache",
+      "t": 4.1,
+      "label": "撞破 51.2 GiB 硬线",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "ingestd",
+      "t": 4.9,
+      "t2": 9.5,
+      "label": "96 线程挂 io_schedule 冻住 7.9s（D-state）",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "nvme",
+      "t": 9.4,
+      "label": "3.2 GB/s 满速落盘",
+      "tone": "green",
+      "kind": "commit"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "ingestd",
+      "t": 2.4,
+      "side": "top",
+      "tone": "blue",
+      "text": "前 45s 写盘仅落入内存页缓存，业务延迟 18ms，底层盘看似很闲"
+    },
+    {
+      "node": "nvme",
+      "t": 7.2,
+      "side": "bottom",
+      "tone": "amber",
+      "text": "25 GiB 脏页涌向 blk-mq，NVMe 按 3.2 GB/s 满速排空仍需约 7.9 秒"
+    }
+  ],
+  "note": "每隔约 60 秒循环一次「45s 攒脏 + 8s 硬冻 + 回落」锯齿，对应 tools/forensics.py dirty_writeback --seed 42 现场。"
+}

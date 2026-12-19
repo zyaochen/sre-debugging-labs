@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "监控与终端五维信号对照：拆穿「零发版却 CPU 89%」的假象",
+  "subtitle": "主从零延迟与 PROCESSLIST Sleep 列表制造假线索，只有引擎状态与真实执行算子还原真相",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测信号",
+  "name_col_width": 175,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判陷阱",
+    "真实引擎与优化器语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.15, 1.15, 1.5, 0.8],
+  "rows": [
+    {
+      "name": "主从复制状态",
+      "subtitle": "SHOW REPLICA STATUS",
+      "badge": "排错锚",
+      "tone": "green",
+      "cells": [
+        "IO/SQL=Yes，Lag=0s，主 QPS +1.8%",
+        "主库 CPU 飙升直觉怀疑从库延迟回源",
+        "彻底排除读流量回源，锁定单查询代价膨胀",
+        "高（排除依据）"
+      ]
+    },
+    {
+      "name": "会话状态视图",
+      "subtitle": "SHOW PROCESSLIST",
+      "badge": "盲区",
+      "tone": "amber",
+      "cells": [
+        "bi_readonly 显示 Command=Sleep",
+        "按活跃 SQL 过滤直接漏掉罪魁会话",
+        "PROCESSLIST 不显示未提交事务及其 ReadView 年龄",
+        "低（易漏真凶）"
+      ]
+    },
+    {
+      "name": "InnoDB 事务栈",
+      "subtitle": "INNODB STATUS / trx",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "History list 4,204,752，ACTIVE 5400s",
+        "监控面板常忽略 History List 绝对水位",
+        "trx 978412009 钉死 Purge 水位，堆积 420 万 Undo",
+        "极高（直接）"
+      ]
+    },
+    {
+      "name": "真实执行算子",
+      "subtitle": "EXPLAIN ANALYZE",
+      "badge": "铁证",
+      "tone": "purple",
+      "cells": [
+        "idx_created_at 逆扫 412,800 行返 18 行",
+        "误以为表缺少 idx_user_created 索引",
+        "22933 倍扫描放大，264.9ms 耗时全在过滤弃行",
+        "极高（定量）"
+      ]
+    },
+    {
+      "name": "节点资源大盘",
+      "subtitle": "CPU 89% / 磁盘 IO",
+      "badge": "表象",
+      "tone": "slate",
+      "cells": [
+        "主库 CPU 89%，缓冲池命中率仍高",
+        "误判硬件瓶颈或磁盘 I/O 抖动需升配",
+        "高 CPU 源于内存遍历 41.2 万行及 Undo 版本链",
+        "中（结果指标）"
+      ]
+    }
+  ],
+  "note": "全部实测读数均对齐 tools/forensics.py mysql_history_flip --seed 42 输出与 P1 告警快照。"
+}

@@ -1,0 +1,86 @@
+{
+  "type": "state_machine",
+  "title": "Consumer Group 状态机在 Stable 与 PreparingRebalance 间陷入每小时 19 轮震荡",
+  "subtitle": "Eager 协议的全局同步屏障叠加 CommitFailedException 位移回滚，使消费组长期滞留在无有效产出的闭环中",
+  "badge": "状态机",
+  "width": 1140,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "stable",
+      "label": "Stable (短暂消费)",
+      "sub": "24 成员持分区拉 500 条",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "server"
+    },
+    {
+      "id": "timeout",
+      "label": "Poll 超期逐出",
+      "sub": "357s > 300s 发 LeaveGroup",
+      "row": 0,
+      "col": 1,
+      "tone": "red",
+      "icon": "clock"
+    },
+    {
+      "id": "prep",
+      "label": "PreparingRebalance",
+      "sub": "全组吊销分区等 JoinGroup",
+      "row": 1,
+      "col": 1,
+      "tone": "amber",
+      "icon": "zzz"
+    },
+    {
+      "id": "comp",
+      "label": "CompletingRebalance",
+      "sub": "Leader range 分配 + SyncGroup",
+      "row": 1,
+      "col": 0,
+      "tone": "purple",
+      "icon": "crown"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "stable",
+      "to": "timeout",
+      "label": "RPC 涨至 710ms 击穿 300s",
+      "tone": "red"
+    },
+    {
+      "from": "timeout",
+      "to": "prep",
+      "label": "Coordinator 踢出成员并升 Gen",
+      "tone": "red"
+    },
+    {
+      "from": "prep",
+      "to": "comp",
+      "label": "全员到齐或 rebalance.timeout 到期",
+      "tone": "amber"
+    },
+    {
+      "from": "comp",
+      "to": "stable",
+      "label": "下发分区；旧批 CommitFailed 重放",
+      "tone": "purple"
+    },
+    {
+      "from": "prep",
+      "to": "prep",
+      "label": "中途又一成员超期或重启",
+      "tone": "red",
+      "dashed": true
+    }
+  ],
+  "guards_title": "打破重平衡活锁的三条核心不变量（Safety Guards）",
+  "guards": [
+    "批耗时预算不变量：max.poll.records × T_record_p99 <= max.poll.interval.ms / 3（保留 3 倍突发安全余量）",
+    "单条 RPC 硬超时不变量：外部同步依赖 timeout <= max.poll.interval.ms / (max.poll.records × 2)，禁止无限阻塞 poll 线程",
+    "增量交接不变量：切至 CooperativeStickyAssignor（KIP-429）仅迁移变更分区，消除其余 23 个健康成员的全局 STW"
+  ],
+  "note": "60 分钟内 Group Generation 从 412 跳至 431（共 19 轮，平均约 3.16 分钟触发一次全组停顿），有效消费吞吐跌去 85%。"
+}

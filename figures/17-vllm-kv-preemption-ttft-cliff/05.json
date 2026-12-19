@@ -1,0 +1,114 @@
+{
+  "type": "series_plot",
+  "title": "KV Cache 撞线后 Preemption 重算引发 TTFT 12 倍悬崖",
+  "subtitle": "Prefix Cache 失效后，QPS 超过 26 即进入 99%+ 抢占重算正反馈区",
+  "badge": "取证波形",
+  "x_label": "并发请求速率",
+  "x_unit": "QPS",
+  "y_label": "TTFT P99 (ms) / KV 占用折算",
+  "y_unit": "ms",
+  "series": [
+    {
+      "name": "TTFT P99 (ms)",
+      "tone": "red",
+      "points": [
+        [
+          18,
+          140.0
+        ],
+        [
+          20,
+          155.0
+        ],
+        [
+          22,
+          170.0
+        ],
+        [
+          24,
+          185.0
+        ],
+        [
+          26,
+          200.0
+        ],
+        [
+          28,
+          633.4
+        ],
+        [
+          30,
+          2430.3
+        ],
+        [
+          32,
+          2800.0
+        ],
+        [
+          34,
+          2800.0
+        ]
+      ]
+    },
+    {
+      "name": "KV Cache 使用率 ×22",
+      "tone": "blue",
+      "style": "dashed",
+      "points": [
+        [
+          18,
+          1144.0
+        ],
+        [
+          20,
+          1313.4
+        ],
+        [
+          22,
+          1482.8
+        ],
+        [
+          24,
+          1652.2
+        ],
+        [
+          26,
+          1821.6
+        ],
+        [
+          28,
+          1991.0
+        ],
+        [
+          30,
+          2160.4
+        ],
+        [
+          32,
+          2191.2
+        ],
+        [
+          34,
+          2191.2
+        ]
+      ]
+    }
+  ],
+  "zones": [
+    {
+      "x1": 26,
+      "x2": 34,
+      "label": "Preemption 重算悬崖",
+      "tone": "red"
+    }
+  ],
+  "thresholds": [
+    {
+      "axis": "y",
+      "value": 500,
+      "label": "TTFT SLO 500ms",
+      "tone": "amber"
+    }
+  ],
+  "note": "tools/forensics.py vllm_kv_preemption 确定性输出；将动态时间戳移至提示词末尾后命中率恢复 76%。"
+}

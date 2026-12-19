@@ -1,0 +1,96 @@
+{
+  "type": "state_machine",
+  "title": "Linux 脏页写回状态机：从平滑后台回写到全员同步冻结",
+  "subtitle": "256 GiB 主机使用百分比阈值会把巨量脏页留到最后一刻集中泄洪，直接把业务写线程拖入 D 状态",
+  "badge": "内核状态机",
+  "width": 1140,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "fast_buf",
+      "label": "BUFFERED_FAST 内存速写",
+      "sub": "Dirty < 25.6 GiB，拷贝入页缓存即返回",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "bolt"
+    },
+    {
+      "id": "bg_flush",
+      "label": "BG_FLUSH 后台回写",
+      "sub": "Dirty ≥ 25.6 GiB，唤醒 kworker 异步刷盘",
+      "row": 0,
+      "col": 1,
+      "tone": "blue",
+      "icon": "clock"
+    },
+    {
+      "id": "hard_throt",
+      "label": "HARD_THROTTLE 硬线节流",
+      "sub": "Dirty ≥ 51.2 GiB，进 balance_dirty_pages",
+      "row": 1,
+      "col": 1,
+      "tone": "red",
+      "icon": "zzz"
+    },
+    {
+      "id": "d_stall",
+      "label": "D_STATE_STALL 同步阻塞",
+      "sub": "blk-mq 队列饱和，96 线程挂 io_schedule",
+      "row": 1,
+      "col": 0,
+      "tone": "amber",
+      "icon": "crash"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "fast_buf",
+      "to": "bg_flush",
+      "label": "越过 dirty_background_ratio",
+      "tone": "blue",
+      "curve": 40
+    },
+    {
+      "from": "bg_flush",
+      "to": "fast_buf",
+      "label": "后台追平回落",
+      "tone": "green",
+      "curve": 40
+    },
+    {
+      "from": "bg_flush",
+      "to": "hard_throt",
+      "label": "脏页攒满 51.2 GiB",
+      "tone": "red"
+    },
+    {
+      "from": "hard_throt",
+      "to": "d_stall",
+      "label": "在途 Writeback 打满盘队列",
+      "tone": "amber",
+      "curve": 40
+    },
+    {
+      "from": "d_stall",
+      "to": "hard_throt",
+      "label": "持续等待刷盘完成",
+      "tone": "red",
+      "dashed": true,
+      "curve": 40
+    },
+    {
+      "from": "d_stall",
+      "to": "fast_buf",
+      "label": "排空 ~25 GiB 历时 7.9s 后恢复",
+      "tone": "green",
+      "curve": -95
+    }
+  ],
+  "guards": [
+    "不变量 1：dirty_bytes 与 dirty_ratio 互斥，写入非零 *_bytes 后对应 *_ratio 自动归零生效",
+    "不变量 2：冻结时长由「超限积压脏页量 / 磁盘可持续写带宽」决定，内存越大、百分比阈值越危险",
+    "不变量 3：全员陷入 io_schedule D 状态时无法响应 SIGKILL，必须靠刷盘排空自然唤醒"
+  ],
+  "note": "对应 Linux 内核 mm/page-writeback.c 中 balance_dirty_pages_ratelimited_flags 与 balance_dirty_pages 核心路径。"
+}

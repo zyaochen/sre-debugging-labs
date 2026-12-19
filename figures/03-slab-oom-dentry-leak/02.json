@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：四步证伪假线索并锁定 dentry 泄漏源",
+  "subtitle": "先按用户态、文件系统缓存、可回收 Slab 与不可回收对象四层互斥切分，再以 eBPF 抓出调用真凶",
+  "badge": "假设树",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "节点 128GiB 触发 OOM 但进程 RSS 仅 36.2GiB",
+      "detail": "失踪的 91.8 GiB 落在用户态还是内核态？",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "被杀 Java 进程堆或堆外内存是否增长？",
+      "detail": "查 RSS 14 天趋势 + jcmd VM.native_memory",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：Java 内存泄漏",
+      "detail": "RSS 两周恒定 36.2 GiB，仅因分数最高背锅",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "是否被 tmpfs / Shmem / Page Cache 占满？",
+      "detail": "grep -E 'Shmem|Cached|Slab' /proc/meminfo",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：文件缓存或共享内存",
+      "detail": "Shmem 与文件页正常，Slab 独占 79.84 GiB",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "Slab 是否属于可自由回收的 SReclaimable？",
+      "detail": "核对 SReclaimable 与 MemAvailable / vmstat",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：内核自动回收兜底",
+      "detail": "66.81 GiB SReclaimable 被钉死，直接回收失效",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定真凶：dentry 3.62 亿条与 libcurl/NSS",
+      "detail": "slabtop + bpftrace 抓出 /etc/pki/nssdb/* 探测",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "RSS 曲线平稳",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "转查内核占用",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "Slab 占 62.4%",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "拆分 Slab 结构",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "83.7% 被钉死难缩容",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "追 slabtop 与 d_alloc",
+      "tone": "red"
+    }
+  ],
+  "note": "千万不要看到 OOM 杀 Java 就急着调小 -Xmx；如果内核 Slab 占满 79.8 GiB，缩减堆只会让节点更快再次 OOM。"
+}

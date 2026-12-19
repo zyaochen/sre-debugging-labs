@@ -1,0 +1,70 @@
+{
+  "type": "log_tape",
+  "title": "Automatic Prefix Caching 链式块哈希：Block 0 变 1 秒令下游块全线失配",
+  "subtitle": "vLLM 按 block_size=16 递推计算 H_k = Hash(H_{k-1}, Tokens_k)，前缀首字节抖动产生雪崩效应",
+  "badge": "块哈希对比",
+  "width": 1160,
+  "panels": [
+    {
+      "label": "基线期：静态 System Prompt 头部（Prefix 命中率 78%，多请求共享 Block 0–2）",
+      "callout": "Block 0–2 链式哈希完全一致，物理 KV 块只存 1 份，仅尾块独立分配",
+      "replicas": [
+        {
+          "label": "Req-A（共享）",
+          "role": "ref_cnt=2",
+          "tone": "green",
+          "icon": "bolt",
+          "entries": [
+            {"idx": 0, "term": "H0=a91f", "cmd": "SysRole 0..15", "state": "committed"},
+            {"idx": 1, "term": "H1=c30e", "cmd": "Tools 16..31", "state": "committed"},
+            {"idx": 2, "term": "H2=7b42", "cmd": "Rules 32..47", "state": "committed"},
+            {"idx": 3, "term": "H3=1f8a", "cmd": "User Q-A", "state": "uncommitted"}
+          ]
+        },
+        {
+          "label": "Req-B（复用）",
+          "role": "0 重算",
+          "tone": "blue",
+          "icon": "bolt",
+          "entries": [
+            {"idx": 0, "term": "H0=a91f", "cmd": "HIT Block #12", "state": "committed"},
+            {"idx": 1, "term": "H1=c30e", "cmd": "HIT Block #19", "state": "committed"},
+            {"idx": 2, "term": "H2=7b42", "cmd": "HIT Block #27", "state": "committed"},
+            {"idx": 3, "term": "H3=9d02", "cmd": "User Q-B", "state": "uncommitted"}
+          ]
+        }
+      ]
+    },
+    {
+      "label": "故障期：SDK 在 Byte 0 注入逐秒时间戳（Prefix 命中率跌至 11.4%，有效 KV 膨胀 2.6 倍）",
+      "callout": "尽管 Block 1–2 文本一字未改，但父哈希 H0 不同导致 H1/H2 全线分叉，每请求独占整套物理块",
+      "replicas": [
+        {
+          "label": "Req-A（16:31:19）",
+          "role": "独占分配",
+          "tone": "red",
+          "icon": "crash",
+          "entries": [
+            {"idx": 0, "term": "H0=4e01", "cmd": "16:31:19 Sys", "state": "conflict"},
+            {"idx": 1, "term": "H1=88a3", "cmd": "Tools(Miss)", "state": "conflict"},
+            {"idx": 2, "term": "H2=d19b", "cmd": "Rules(Miss)", "state": "conflict"},
+            {"idx": 3, "term": "H3=5c7e", "cmd": "User Q-A", "state": "conflict"}
+          ]
+        },
+        {
+          "label": "Req-B（16:31:20）",
+          "role": "全量 Miss",
+          "tone": "amber",
+          "icon": "crash",
+          "entries": [
+            {"idx": 0, "term": "H0=f72c", "cmd": "16:31:20 Sys", "state": "ghost"},
+            {"idx": 1, "term": "H1=2a6d", "cmd": "Tools(Miss)", "state": "ghost"},
+            {"idx": 2, "term": "H2=90ef", "cmd": "Rules(Miss)", "state": "ghost"},
+            {"idx": 3, "term": "H3=6b14", "cmd": "User Q-B", "state": "ghost"}
+          ]
+        }
+      ]
+    }
+  ],
+  "note": "即使仅改第 0 个 Token，因果注意力（Causal Attention）令后续所有位置 KV 状态依赖前文，APC 必须按前缀哈希链级联校验。"
+}

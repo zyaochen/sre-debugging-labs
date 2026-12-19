@@ -1,0 +1,133 @@
+{
+  "type": "spacetime",
+  "title": "同步 AllReduce 栅栏放大机制：单卡 41.2 GB/s 拖垮全员 1.64s 空转",
+  "subtitle": "前向与反向计算 1.30s 结束，但慢卡接收排空受阻触发 PFC 反压，令 1024 张 GPU 同步阻塞至 2.94s",
+  "badge": "单步时序",
+  "width": 1140,
+  "lane_height": 100,
+  "nodes": [
+    {
+      "id": "healthy",
+      "label": "112 健康节点",
+      "role": "busbw 368 GB/s",
+      "tone": "green",
+      "icon": "bolt"
+    },
+    {
+      "id": "victim",
+      "label": "15 受害节点",
+      "role": "同属 leaf-sw-09",
+      "tone": "purple",
+      "icon": "server"
+    },
+    {
+      "id": "leaf",
+      "label": "leaf-sw-09",
+      "role": "400G RoCEv2",
+      "tone": "amber",
+      "icon": "server"
+    },
+    {
+      "id": "slow",
+      "label": "gpu-073 慢卡",
+      "role": "Rank 580 · Gen3 x8",
+      "tone": "red",
+      "icon": "crash"
+    }
+  ],
+  "messages": [
+    {
+      "from": "victim",
+      "to": "leaf",
+      "t1": 2.4,
+      "t2": 3.2,
+      "label": "发 AllReduce 梯度分片",
+      "tone": "blue"
+    },
+    {
+      "from": "leaf",
+      "to": "slow",
+      "t1": 3.3,
+      "t2": 4.2,
+      "label": "400G 灌入 Gen3 x8",
+      "tone": "amber"
+    },
+    {
+      "from": "slow",
+      "to": "leaf",
+      "t1": 4.4,
+      "t2": 5.3,
+      "label": "发 Prio3 PFC Pause",
+      "tone": "red"
+    },
+    {
+      "from": "leaf",
+      "to": "victim",
+      "t1": 5.6,
+      "t2": 6.5,
+      "label": "反压 Pause 传染 15 机",
+      "tone": "purple",
+      "dashed": true
+    },
+    {
+      "from": "slow",
+      "to": "healthy",
+      "t1": 8.6,
+      "t2": 9.8,
+      "label": "1.64s 后才凑齐同步栅栏",
+      "tone": "red",
+      "dashed": true
+    }
+  ],
+  "events": [
+    {
+      "node": "healthy",
+      "t": 0.4,
+      "t2": 2.3,
+      "label": "前向+反向计算 1.30s",
+      "tone": "green",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "healthy",
+      "t": 2.5,
+      "t2": 8.6,
+      "label": "NCCL 内核自旋干等 1.64s (Tensor 仅 22%)",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "slow",
+      "t": 4.3,
+      "label": "DMA 6.5GB/s 堵满 RX",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "healthy",
+      "t": 10.0,
+      "label": "step=2.94s 结束",
+      "tone": "amber",
+      "kind": "commit"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "healthy",
+      "t": 5.5,
+      "side": "top",
+      "tone": "red",
+      "text": "同步集体通信按最慢卡结算：T_step = T_compute + max(T_comm)"
+    },
+    {
+      "node": "slow",
+      "t": 6.9,
+      "side": "bottom",
+      "tone": "amber",
+      "text": "每 78us 发 1 帧 Pause (+12,800/s)，把 400G 端口锁在 XOFF 停发态"
+    }
+  ],
+  "note": "基线步时仅 1.42s；单张慢卡令 MFU 从 49% 跌至 23%，每墙钟小时白烧超过 500 GPU-小时。"
+}

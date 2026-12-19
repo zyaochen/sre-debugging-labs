@@ -1,0 +1,33 @@
+{
+  "type": "spacetime",
+  "title": "单点硬件或内核异常如何跨五层放大为全局告警：以单卡慢链路与同步屏障传染为例",
+  "subtitle": "纵览 DBG-07/13/16/18 的共性传染路径：1 个局部异常经反压、共享池或同步屏障在秒级污染全局",
+  "badge": "跨层传染",
+  "width": 1140,
+  "lane_height": 86,
+  "nodes": [
+    {"id": "hw", "label": "硬件/内核层", "role": "单卡/单节点", "tone": "red", "icon": "bolt"},
+    {"id": "net", "label": "网络/调度层", "role": "PFC/队列/锁", "tone": "amber", "icon": "server"},
+    {"id": "sync", "label": "同步屏障层", "role": "AllReduce/STW", "tone": "purple", "icon": "clock"},
+    {"id": "app", "label": "业务全局层", "role": "全员慢/NaN/504", "tone": "blue", "icon": "crash"},
+    {"id": "obs", "label": "监控与告警层", "role": "均值失明/误报", "tone": "slate", "icon": "zzz"}
+  ],
+  "events": [
+    {"node": "hw", "t": 1.0, "label": "单卡降速/DBE/长循环", "tone": "red", "kind": "crash", "pos": "above"},
+    {"node": "net", "t": 3.8, "label": "PFC反压/APF排队/饥饿", "tone": "amber", "kind": "dot", "pos": "above"},
+    {"node": "sync", "t": 6.4, "t2": 8.0, "label": "全局干等最慢者", "tone": "purple", "kind": "gc_pause", "pos": "above"},
+    {"node": "app", "t": 8.8, "label": "全集群步时翻倍/全局NaN", "tone": "blue", "kind": "crash", "pos": "below"},
+    {"node": "obs", "t": 9.8, "label": "GPU 100%假象/均绿告警", "tone": "slate", "kind": "dot", "pos": "below"}
+  ],
+  "messages": [
+    {"from": "hw", "to": "net", "t1": 1.4, "t2": 3.4, "label": "单点吞吐骤降/注入异常", "tone": "red"},
+    {"from": "net", "to": "sync", "t1": 4.2, "t2": 6.0, "label": "拥塞或毒值扩散同机架", "tone": "amber"},
+    {"from": "sync", "to": "app", "t1": 7.6, "t2": 8.6, "label": "同步屏障1步传染全员", "tone": "purple"},
+    {"from": "app", "to": "obs", "t1": 8.9, "t2": 9.7, "label": "全局指标同步拉红", "tone": "blue", "dashed": true}
+  ],
+  "callouts": [
+    {"node": "hw", "t": 1.5, "text": "源头往往只有 1/512 卡（DBG-18）、1/128 节点（DBG-16）、1/256 线程（DBG-07）或 1 个 SA（DBG-13）。", "side": "bottom", "tone": "red"},
+    {"node": "sync", "t": 7.0, "text": "破案关键不是看全局平均，而是沿同步屏障逆向做「前置差分」：找出唯一掉队或最早产毒的单个实体。", "side": "bottom", "tone": "green"}
+  ],
+  "note": "跨层传染使「受害者数量」与「肇事者数量」相差 2 至 3 个数量级，取证必须坚持分桶差分而非全集群均值。"
+}

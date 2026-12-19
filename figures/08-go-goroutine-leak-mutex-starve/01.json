@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：两步证伪假线索并锁定泄漏与锁饥饿",
+  "subtitle": "每轮采样只证伪一个互斥假说，将 18.5 万 Goroutine 与 1.42s 尾延迟逐层收敛到双因耦合",
+  "badge": "假设树",
+  "width": 1140,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "Goroutine 184.2k 且第 8 小时 P999 断崖 1.42s",
+      "detail": "先查栈归属，切分外部 I/O 积压与内部阻塞",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "下游推荐 RPC 或 HTTP 连接池是否堆积？",
+      "detail": "pprof/goroutine + 下游 RTT 探针",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：下游慢依赖堆积",
+      "detail": "下游 RTT 稳在 6.5ms，http.conn 仅 620 个",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "17.9 万阻塞栈为何集中在 Watcher.subscribe？",
+      "detail": "pprof/goroutine?debug=2 查 chan send",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：温和内存泄漏与断崖无关",
+      "detail": "+1.8GiB 未 OOM，但 18.5 万存活栈拖垮 GC 扫描",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "runqueue=942 是单纯 CPU 核数不够吗？",
+      "detail": "pprof/mutex + GODEBUG=schedtrace=1000",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：业务算力饱和缺核",
+      "detail": "94.8% 锁耗时（135.4s/min）集中于单一全局锁",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定双因根因：栈泄漏触发 Mutex 饥饿",
+      "detail": "179,410 泄漏栈 + mutex_wait_p99=818ms FIFO 串行",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "6.5ms 健康",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "97.4% 在内部阻塞",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "无缓冲 ch 永久 park",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "追查延迟断崖机制",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "16 核被锁与 GC 拖死",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "锁等待越过 1ms 红线",
+      "tone": "red"
+    }
+  ],
+  "note": "未抓 pprof/goroutine 与 pprof/mutex 前切忌盲目扩容 CPU 或排查下游，二者都无法化解单锁饥饿。"
+}

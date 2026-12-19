@@ -1,0 +1,88 @@
+{
+  "type": "state_machine",
+  "title": "HTTP/2 无 Deadline 单连接如何演化为 1184 秒不死的僵尸连接",
+  "subtitle": "缺少 PING 探活、读空闲超时与最大连接寿命时，TCP 退化叠加流槽打满会形成自锁闭环",
+  "badge": "僵死状态机",
+  "width": 1140,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "healthy",
+      "label": "HEALTHY 健康复用",
+      "sub": "1 条 H2 连接，流短命周转",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "bolt"
+    },
+    {
+      "id": "degraded",
+      "label": "TCP_DEGRADED 链路退化",
+      "sub": "丢包 3.66%，cwnd:2，rto:6400",
+      "row": 0,
+      "col": 1,
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "deadlock",
+      "label": "STREAM_FULL 流控锁死",
+      "sub": "snd_wnd:0，Send-Q 196KB，100/100 流",
+      "row": 1,
+      "col": 1,
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "zombie",
+      "label": "ZOMBIE_HOLD 僵尸僵持",
+      "sub": "最老流 1184s，0/12 新 Pod，持续 504",
+      "row": 1,
+      "col": 0,
+      "tone": "purple",
+      "icon": "zzz"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "healthy",
+      "to": "degraded",
+      "label": "下游抖动 6 分钟",
+      "tone": "amber"
+    },
+    {
+      "from": "degraded",
+      "to": "deadlock",
+      "label": "队头阻塞叠加零窗",
+      "tone": "red"
+    },
+    {
+      "from": "deadlock",
+      "to": "zombie",
+      "label": "无 ReadIdle / PING 超时",
+      "tone": "purple",
+      "curve": 40
+    },
+    {
+      "from": "zombie",
+      "to": "deadlock",
+      "label": "新请求涌入仍钉旧连接",
+      "tone": "red",
+      "dashed": true,
+      "curve": 40
+    },
+    {
+      "from": "zombie",
+      "to": "healthy",
+      "label": "PING 超时 / GOAWAY / 强制回收",
+      "tone": "green",
+      "curve": -95
+    }
+  ],
+  "guards": [
+    "不变量 1：L4 VIP 仅在 TCP 三次握手时选路，ESTAB 态长连接不会因新 Pod 扩容自动重平衡",
+    "不变量 2：业务侧 504 仅发送 RST_STREAM（卡在 Send-Q 中），不会自动关闭底层僵尸 TCP 连接",
+    "不变量 3：唯有 PING 超时拆链、MaxConnectionAge 主动 GOAWAY 或 L7 按请求负载均衡可打破僵持"
+  ],
+  "note": "对应 RFC 9113 第 5/6 章流控与 GOAWAY 机制，以及 Go http2.Transport / Envoy 连接池生命周期。"
+}

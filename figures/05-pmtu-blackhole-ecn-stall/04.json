@@ -1,0 +1,100 @@
+{
+  "type": "state_machine",
+  "title": "RFC 1191 PMTUD 与 RFC 4821 PLPMTUD 状态机：ICMP 失联如何锁死 1500B",
+  "subtitle": "传统 PMTUD 完全依赖网络回传 ICMP 3/4，开启 tcp_mtu_probing 后发送端可在黑洞中主动降级 MSS 脱困",
+  "badge": "协议状态机",
+  "width": 1140,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "init",
+      "label": "INIT 默认满载发送",
+      "sub": "pmtu=1500, mss=1448, IP DF=1",
+      "row": 0,
+      "col": 0,
+      "tone": "blue",
+      "icon": "bolt"
+    },
+    {
+      "id": "blackhole",
+      "label": "BLACKHOLE 黑洞死锁",
+      "sub": "Send-Q 48,120B, retrans=5/5, rto=6400ms",
+      "row": 0,
+      "col": 1,
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "rfc1191",
+      "label": "RFC 1191 路由降载",
+      "sub": "收到 ICMP 3/4，缓存写入 mtu 1420",
+      "row": 1,
+      "col": 0,
+      "tone": "teal",
+      "icon": "server"
+    },
+    {
+      "id": "plpmtud",
+      "label": "RFC 4821 主动探底",
+      "sub": "tcp_mtu_probing=1，先退 base_mss 再上探",
+      "row": 1,
+      "col": 1,
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "recovered",
+      "label": "RECOVERED 畅通态",
+      "sub": "分段 <= 1360B 穿过隧道，RTT 回归 1.9ms",
+      "row": 1,
+      "col": 2,
+      "tone": "green",
+      "icon": "crown"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "init",
+      "to": "blackhole",
+      "label": "大包被弃且 ICMP 遭拦",
+      "tone": "red"
+    },
+    {
+      "from": "init",
+      "to": "rfc1191",
+      "label": "防火墙放行 ICMP 3/4",
+      "tone": "teal"
+    },
+    {
+      "from": "blackhole",
+      "to": "blackhole",
+      "label": "probing=0 原尺寸指数退避重传",
+      "tone": "red"
+    },
+    {
+      "from": "blackhole",
+      "to": "plpmtud",
+      "label": "probing=1 触发黑洞检测",
+      "tone": "amber"
+    },
+    {
+      "from": "rfc1191",
+      "to": "recovered",
+      "label": "重分片 MSS<=1368",
+      "tone": "green",
+      "curve": 55
+    },
+    {
+      "from": "plpmtud",
+      "to": "recovered",
+      "label": "二分收敛至有效 MSS",
+      "tone": "green"
+    }
+  ],
+  "guards": [
+    "不变量 1：IPv4 DF=1 是现代 TCP 的默认标志，网关不得静默分片，只能丢包并回送 ICMP Type 3 Code 4",
+    "不变量 2：当 tcp_mtu_probing=0 且边界吞噬 ICMP 时，发送端永不触发降载，必然在 RTO 退避后应用超时",
+    "不变量 3：网关侧 TCP MSS Clamping（1360B）在三次握手阶段提前压低对端 MSS，可绕过数据面黑洞"
+  ],
+  "note": "对应 Linux 内核 net/ipv4/tcp_output.c（tcp_mtu_probe）与 net/ipv4/tcp_timer.c（tcp_mtu_probing 黑洞触发路径）。"
+}

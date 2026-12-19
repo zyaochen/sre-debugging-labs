@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="540" viewBox="0 0 1060 540" role="img" aria-label="大内存主机脏页攒满 51.2GiB 硬线触发周期性 8s 同步冻结" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, sans-serif">
+<defs>
+<pattern id="dotgrid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.0" fill="#E7E1D3"/></pattern>
+<clipPath id="hc1"><rect x="87.0" y="161.0" width="794.7" height="259.5"/></clipPath>
+</defs>
+<rect x="0" y="0" width="1060" height="540" rx="12" fill="#FCFBF7" stroke="#DFD8C8" stroke-width="1.5"/>
+<rect x="10" y="10" width="1040" height="520" rx="8" fill="url(#dotgrid)" opacity="0.7"/>
+<path d="M 31.0 34.4 Q 357.6 30.0, 684.2 33.8" fill="none" stroke="#FFE66D" stroke-width="13.7" stroke-linecap="round" opacity="0.52"/>
+<text x="34.0" y="38.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="700" fill="#2B2D42">大内存主机脏页攒满 51.2GiB 硬线触发周期性 8s 同步冻结</text>
+<rect x="944.2" y="18.0" width="81.8" height="26.0" rx="13.0" fill="#EDE9FE" fill-opacity="0.9"/><path d="M 950.4 18.6 Q 985.1 17.8, 1019.5 17.7 Q 1025.4 18.5, 1025.9 24.4 Q 1025.4 30.3, 1025.8 37.8 Q 1025.3 44.3, 1020.0 44.4 Q 984.9 44.0, 950.0 43.6 Q 943.6 44.6, 943.5 37.0 Q 944.1 30.3, 943.6 24.1 Q 944.7 17.7, 950.5 18.1" fill="none" stroke="#6D28D9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 949.9 17.6 Q 984.9 19.4, 1020.3 18.0 Q 1025.1 18.6, 1026.9 25.2 Q 1024.6 30.1, 1026.7 38.2 Q 1025.5 44.6, 1019.5 43.5 Q 985.5 42.9, 950.3 44.1 Q 944.4 44.1, 944.9 36.9 Q 945.7 30.3, 944.8 23.6 Q 943.4 18.9, 950.6 18.5" fill="none" stroke="#6D28D9" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<text x="985.1" y="35.5" text-anchor="middle" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="700" fill="#4C1D95">取证波形</text>
+<text x="34.0" y="62.0" font-size="13.5" fill="#5C6378">改用 vm.dirty_background_bytes=256MB + vm.dirty_bytes=1GB 即可把写回摊平</text>
+<path d="M 34.1 82.5 C 361.4 80.7, 698.6 81.3, 1025.7 82.4" fill="none" stroke="#D4CBB8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<line x1="34.0" y1="116.0" x2="58.0" y2="116.0" stroke="#DC2626" stroke-width="2.8" stroke-linecap="round"/>
+<text x="64.0" y="120.2" font-size="12.5" font-weight="700" fill="#991B1B">write() 延迟 (ms)</text>
+<line x1="213.8" y1="116.0" x2="237.8" y2="116.0" stroke="#2563EB" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 4"/>
+<text x="243.8" y="120.2" font-size="12.5" font-weight="700" fill="#1E3A8A">Dirty Page Cache ×120 (GiB)</text>
+<text x="84.0" y="148.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12.5" font-weight="700" fill="#5C6378">写延迟 (ms) / 脏页折算</text>
+<rect x="90.0" y="164.0" width="788.7" height="253.5" rx="4" fill="#FFFDF8" fill-opacity="0.72"/>
+<rect x="352.9" y="164.0" width="65.7" height="253.5" fill="#FEE2E2" fill-opacity="0.48"/>
+<line x1="352.9" y1="164.0" x2="352.9" y2="417.5" stroke="#DC2626" stroke-width="1.1" stroke-dasharray="4 4" opacity="0.5"/>
+<line x1="418.6" y1="164.0" x2="418.6" y2="417.5" stroke="#DC2626" stroke-width="1.1" stroke-dasharray="4 4" opacity="0.5"/>
+<line x1="90.0" y1="417.5" x2="878.7" y2="417.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="85.0" y1="417.5" x2="90.0" y2="417.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="81.0" y="421.5" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">0</text>
+<line x1="90.0" y1="358.5" x2="878.7" y2="358.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="85.0" y1="358.5" x2="90.0" y2="358.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="81.0" y="362.5" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">2000</text>
+<line x1="90.0" y1="299.5" x2="878.7" y2="299.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="85.0" y1="299.5" x2="90.0" y2="299.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="81.0" y="303.5" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">4000</text>
+<line x1="90.0" y1="240.4" x2="878.7" y2="240.4" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="85.0" y1="240.4" x2="90.0" y2="240.4" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="81.0" y="244.4" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">6000</text>
+<line x1="90.0" y1="181.4" x2="878.7" y2="181.4" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="85.0" y1="181.4" x2="90.0" y2="181.4" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="81.0" y="185.4" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">8000</text>
+<line x1="90.0" y1="164.0" x2="90.0" y2="417.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="90.0" y1="417.5" x2="90.0" y2="422.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="90.0" y="436.5" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">0</text>
+<line x1="221.5" y1="164.0" x2="221.5" y2="417.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="221.5" y1="417.5" x2="221.5" y2="422.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="221.5" y="436.5" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">20</text>
+<line x1="352.9" y1="164.0" x2="352.9" y2="417.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="352.9" y1="417.5" x2="352.9" y2="422.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="352.9" y="436.5" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">40</text>
+<line x1="484.4" y1="164.0" x2="484.4" y2="417.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="484.4" y1="417.5" x2="484.4" y2="422.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="484.4" y="436.5" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">60</text>
+<line x1="615.8" y1="164.0" x2="615.8" y2="417.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="615.8" y1="417.5" x2="615.8" y2="422.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="615.8" y="436.5" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">80</text>
+<line x1="747.3" y1="164.0" x2="747.3" y2="417.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="747.3" y1="417.5" x2="747.3" y2="422.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="747.3" y="436.5" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">100</text>
+<line x1="878.7" y1="164.0" x2="878.7" y2="417.5" stroke="#E5DFD3" stroke-width="1.0" stroke-dasharray="4 4"/>
+<line x1="878.7" y1="417.5" x2="878.7" y2="422.5" stroke="#2B2D42" stroke-width="1.4"/>
+<text x="878.7" y="436.5" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.2" fill="#5C6378">120</text>
+<path d="M 89.8 417.1 C 89.5 332.5, 90.1 245.0, 90.0 159.8" fill="none" stroke="#2B2D42" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 89.9 416.9 C 89.3 332.5, 90.1 245.0, 90.5 159.5" fill="none" stroke="#2B2D42" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/><path d="M 89.8 160.3 C 91.6 163.1, 92.7 166.4, 94.1 169.5" fill="none" stroke="#2B2D42" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 90.1 160.5 C 88.7 163.2, 86.9 166.2, 85.2 169.1" fill="none" stroke="#2B2D42" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<path d="M 89.8 417.1 C 351.6 418.3, 621.1 419.3, 882.3 417.2" fill="none" stroke="#2B2D42" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 90.0 417.6 C 351.6 418.9, 621.1 415.3, 882.8 417.3" fill="none" stroke="#2B2D42" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/><path d="M 882.5 417.3 C 879.6 418.7, 876.3 420.5, 872.9 422.0" fill="none" stroke="#2B2D42" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 882.4 417.1 C 879.7 416.1, 876.4 414.7, 873.3 412.8" fill="none" stroke="#2B2D42" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="484.4" y="459.5" text-anchor="middle" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13" font-weight="700" fill="#5C6378">采样时间 (s)</text>
+<path d="M 90.3 236.0 C 350.3 236.2, 618.5 236.0, 878.5 236.5" fill="none" stroke="#B45309" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity="1.0" stroke-dasharray="7 5"/>
+<g clip-path="url(#hc1)"><path d="M 90.0 417.0 L 122.9 416.8 L 155.4 417.0 L 188.6 417.0 L 221.5 417.1 L 254.3 416.8 L 287.4 417.1 L 320.3 417.3 L 353.0 416.7 L 386.1 191.0 L 418.9 416.9 L 451.3 416.8 L 484.4 417.3 L 517.1 417.0 L 550.3 416.9 L 583.2 417.0 L 616.1 417.0 L 648.6 416.9 L 681.5 416.9 L 714.6 416.7 L 747.3 417.2 L 780.5 191.3 L 813.1 416.8 L 845.6 417.1 L 878.7 417.0" fill="none" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.96"/><path d="M 90.0 417.0 L 123.0 417.5 L 155.4 417.5 L 188.2 417.5 L 221.7 416.6 L 253.6 417.6 L 287.3 416.9 L 320.5 417.3 L 352.6 416.4 L 386.2 190.4 L 419.0 417.6 L 452.1 417.3 L 485.2 416.8 L 516.9 416.7 L 549.4 416.7 L 583.7 417.2 L 615.5 417.5 L 648.9 416.3 L 680.8 417.5 L 714.5 417.6 L 746.7 417.5 L 779.4 191.9 L 813.7 417.7 L 845.3 416.7 L 878.7 417.0" fill="none" stroke="#DC2626" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.46"/><path d="M 90.0 382.1 L 122.7 366.0 L 156.0 349.6 L 188.9 333.1 L 221.2 317.1 L 254.1 300.9 L 287.4 284.2 L 320.1 268.4 L 352.8 251.8 L 385.7 235.5 L 418.8 285.2 L 451.3 335.0 L 484.2 382.2 L 517.5 366.1 L 550.0 349.5 L 583.0 333.3 L 615.8 316.6 L 648.5 300.3 L 681.6 284.2 L 714.7 267.8 L 747.6 251.7 L 780.3 235.6 L 812.9 284.9 L 845.9 334.6 L 878.7 382.1" fill="none" stroke="#2563EB" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.96" stroke-dasharray="8 5"/></g>
+<rect x="300.7" y="169.0" width="170.2" height="20.0" rx="6" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1" opacity="0.95"/><text x="385.8" y="182.8" text-anchor="middle" font-size="11.0" font-weight="700" fill="#991B1B">balance_dirty_pages 冻结</text>
+<line x1="879.7" y1="236.2" x2="888.7" y2="236.2" stroke="#B45309" stroke-width="1.1" opacity="0.7"/><rect x="888.7" y="217.7" width="88.6" height="37.0" rx="5" fill="#FEF3C7" stroke="#B45309" stroke-width="1.1" opacity="0.96"/>
+<text x="895.7" y="232.2" font-size="10.8" font-weight="700" fill="#78350F">dirty_ratio</text>
+<text x="895.7" y="246.7" font-size="10.8" font-weight="700" fill="#78350F">51.2GiB</text>
+<rect x="34.0" y="475.5" width="992.0" height="34.5" rx="8.0" fill="#F7F3E8" fill-opacity="0.9"/><path d="M 41.6 475.6 Q 529.4 476.1, 1017.7 474.9 Q 1025.3 475.1, 1026.5 483.2 Q 1025.0 491.6, 1025.7 502.6 Q 1025.8 510.2, 1018.6 510.1 Q 530.0 509.2, 41.3 509.8 Q 34.3 509.6, 33.7 501.8 Q 32.8 493.3, 34.6 483.6 Q 34.3 476.0, 42.2 475.6" fill="none" stroke="#C7BEAA" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 41.5 474.7 Q 529.7 474.6, 1018.5 474.6 Q 1025.9 475.9, 1026.1 482.7 Q 1027.4 492.0, 1026.6 501.2 Q 1025.5 510.0, 1017.8 510.7 Q 530.2 511.5, 42.8 509.6 Q 34.4 509.3, 33.4 502.8 Q 32.4 493.9, 34.1 483.6 Q 33.6 476.2, 41.2 475.2" fill="none" stroke="#C7BEAA" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<text x="46.0" y="495.5" font-size="12.5" fill="#5C6378">注：tools/forensics.py dirty_writeback 确定性输出；大内存节点严禁沿用百分比脏页参数。</text>
+</svg>

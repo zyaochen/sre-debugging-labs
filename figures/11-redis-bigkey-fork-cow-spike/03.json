@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "五维终端信号对照：拆穿交换机丢包与单一慢查询的表象迷惑",
+  "subtitle": "单一维度的表象监控极易诱导误判，只有交叉比对网卡、慢日志、延迟事件与内存页表才能还原真相",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测信号",
+  "name_col_width": 178,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判陷阱",
+    "真实系统语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.15, 1.15, 1.5, 0.8],
+  "rows": [
+    {
+      "name": "网卡与流控计数",
+      "subtitle": "ethtool -S eth0",
+      "badge": "排错锚",
+      "tone": "green",
+      "cells": [
+        "rx_dropped=0, tx_dropped=0, pause=0",
+        "整点抖动常被先归咎于 ToR 微突发",
+        "NIC 与交换机链路零丢包，排除网络侧嫌疑",
+        "高（证伪网络）"
+      ]
+    },
+    {
+      "name": "慢查询日志",
+      "subtitle": "SLOWLOG GET 3",
+      "badge": "半真相",
+      "tone": "amber",
+      "cells": [
+        "HGETALL 耗时 184.2ms（148 万成员）",
+        "容易被误当成 612ms 阻塞的唯一元凶",
+        "只统计命令执行本身，不含 fork 与队列等待",
+        "中（占 30%）"
+      ]
+    },
+    {
+      "name": "内部延迟事件",
+      "subtitle": "LATENCY LATEST",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "fork 431ms (09:00:01) + cmd 184ms",
+        "默认未开启 monitor-threshold 会漏采",
+        "时间戳精准串起 fork 与 BigKey 的连续叠加",
+        "极高（直接）"
+      ]
+    },
+    {
+      "name": "THP 与私有脏页",
+      "subtitle": "sysfs / smaps_rollup",
+      "badge": "铁证",
+      "tone": "purple",
+      "cells": [
+        "THP=[always]，Private_Dirty=2149724 kB",
+        "RDB 结束后脏页回落，事后补查易扑空",
+        "2MB 大页 COW 触发 512 倍写放大与 30s 拖尾",
+        "极高（定量）"
+      ]
+    },
+    {
+      "name": "整机与进程 CPU",
+      "subtitle": "mpstat / INFO cpu",
+      "badge": "失真",
+      "tone": "slate",
+      "cells": [
+        "分钟均值偏低，多核宿主机大面积空闲",
+        "误以为算力富裕不存在主线程阻塞",
+        "Redis 单线程瓶颈被多核与长窗口均值彻底稀释",
+        "低（易误导）"
+      ]
+    }
+  ],
+  "note": "全部实测数值取自 tools/forensics.py redis_fork_cow --seed 42 现场取证输出与 P2 告警快照。"
+}

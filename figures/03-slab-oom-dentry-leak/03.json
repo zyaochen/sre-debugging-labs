@@ -1,0 +1,124 @@
+{
+  "type": "spacetime",
+  "title": "一次 libcurl/NSS HTTPS 建连如何把不存在路径钉死为永久内核内存",
+  "subtitle": "高频探针触发 NSS 文件系统测速，为随机不存在路径持续制造负 dentry 并挤爆 128GiB 节点",
+  "badge": "因果时序",
+  "width": 1160,
+  "lane_height": 102,
+  "nodes": [
+    {
+      "id": "client",
+      "label": "HTTPS 探针进程",
+      "role": "libcurl + 旧版 NSS",
+      "tone": "amber",
+      "icon": "bolt"
+    },
+    {
+      "id": "vfs",
+      "label": "VFS 路径解析",
+      "role": "dcache 哈希表",
+      "tone": "blue",
+      "icon": "server"
+    },
+    {
+      "id": "slub",
+      "label": "SLUB 与 kmem",
+      "role": "dentry 192B/对象",
+      "tone": "purple",
+      "icon": "server"
+    },
+    {
+      "id": "oom",
+      "label": "页回收与 OOM",
+      "role": "Node 0 128GiB",
+      "tone": "red",
+      "icon": "crash"
+    }
+  ],
+  "messages": [
+    {
+      "from": "client",
+      "to": "vfs",
+      "t1": 0.4,
+      "t2": 1.3,
+      "label": "access(/etc/pki/nssdb/随机名)",
+      "tone": "amber"
+    },
+    {
+      "from": "vfs",
+      "to": "slub",
+      "t1": 1.6,
+      "t2": 2.6,
+      "label": "ENOENT -> d_alloc() 分配 192B",
+      "tone": "blue"
+    },
+    {
+      "from": "slub",
+      "to": "vfs",
+      "t1": 3.0,
+      "t2": 4.0,
+      "label": "挂入负 dentry 与父目录链",
+      "tone": "purple",
+      "dashed": true
+    },
+    {
+      "from": "slub",
+      "to": "oom",
+      "t1": 6.4,
+      "t2": 7.5,
+      "label": "14 天累积 79.84GiB Slab",
+      "tone": "red"
+    },
+    {
+      "from": "oom",
+      "to": "client",
+      "t1": 8.6,
+      "t2": 9.8,
+      "label": "误杀 Java(pid=29411)，探针存活继续漏",
+      "tone": "red",
+      "dashed": true
+    }
+  ],
+  "events": [
+    {
+      "node": "client",
+      "t": 0.3,
+      "label": "未设 NSS_SDB_USE_CACHE",
+      "tone": "amber",
+      "kind": "dot"
+    },
+    {
+      "node": "slub",
+      "t": 4.2,
+      "t2": 6.2,
+      "label": "约 300 条/秒持续增长（+5.38GiB/天）",
+      "tone": "purple",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "oom",
+      "t": 7.8,
+      "label": "MemAvailable 跌破 1.13GiB",
+      "tone": "red",
+      "kind": "crash"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "vfs",
+      "t": 5.2,
+      "side": "top",
+      "tone": "blue",
+      "text": "每次探测文件名唯一，负缓存永远无法命中复用"
+    },
+    {
+      "node": "oom",
+      "t": 4.6,
+      "side": "bottom",
+      "tone": "red",
+      "text": "66.81GiB SReclaimable 钉死 + 13.03GiB SUnreclaim，回收空转触发 OOM"
+    }
+  ],
+  "note": "探针进程自身 RSS 极小，oom_score 排在末尾，因此 OOM Killer 反复击杀无辜大进程却无法解除危机。"
+}

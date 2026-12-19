@@ -1,0 +1,87 @@
+{
+  "type": "state_machine",
+  "title": "Netfilter conntrack 哈希桶插入与 SNAT 元组竞争状态机",
+  "subtitle": "新 SYN 必须闯过表容量上限、长哈希链查表与 POSTROUTING 确认三道关口才能成功建连",
+  "badge": "内核状态机",
+  "width": 1140,
+  "row_height": 170,
+  "states": [
+    {
+      "id": "syn_in",
+      "label": "PREROUTING 新 SYN",
+      "sub": "nf_conntrack_in 提取五元组",
+      "row": 0,
+      "col": 0,
+      "tone": "blue",
+      "icon": "bolt"
+    },
+    {
+      "id": "alloc",
+      "label": "分配条目与查桶",
+      "sub": "16384 桶均长 16，查表锁竞争",
+      "row": 0,
+      "col": 1,
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "confirm",
+      "label": "SNAT 映射与确认",
+      "sub": "POSTROUTING 插入双向哈希链",
+      "row": 1,
+      "col": 1,
+      "tone": "purple",
+      "icon": "server"
+    },
+    {
+      "id": "drop",
+      "label": "NF_DROP 静默丢弃",
+      "sub": "insert_failed++，不回 RST",
+      "row": 1,
+      "col": 0,
+      "tone": "red",
+      "icon": "crash"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "syn_in",
+      "to": "alloc",
+      "label": "未命中现存流表",
+      "tone": "blue"
+    },
+    {
+      "from": "alloc",
+      "to": "drop",
+      "label": "count >= 262144 表满",
+      "tone": "red",
+      "curve": -35
+    },
+    {
+      "from": "alloc",
+      "to": "confirm",
+      "label": "未满且分配新 ct",
+      "tone": "amber"
+    },
+    {
+      "from": "confirm",
+      "to": "drop",
+      "label": "SNAT 五元组碰撞",
+      "tone": "red",
+      "dashed": true
+    },
+    {
+      "from": "confirm",
+      "to": "syn_in",
+      "label": "建连后滞留 TIME_WAIT 120s",
+      "tone": "green",
+      "curve": 110
+    }
+  ],
+  "guards": [
+    "不变量 1：2800/s 短连接 × 120s TIME_WAIT ≈ 336k 条目，超过 262,144 上限必触发 table full",
+    "不变量 2：仅扩 max 不扩 hashsize 会使平均链长飙升，放大每包 RCU/自旋锁遍历开销",
+    "不变量 3：同源并发 SYN 经 SNAT 抢到相同源端口会在 confirm 阶段触发额外 insert_failed"
+  ],
+  "note": "对应内核 net/netfilter/nf_conntrack_core.c 中 init_conntrack 与 __nf_conntrack_confirm 关键路径。"
+}

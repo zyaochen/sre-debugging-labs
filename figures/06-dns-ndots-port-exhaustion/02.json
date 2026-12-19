@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪假线索并锁定双机制并发",
+  "subtitle": "围绕精准 5000ms 阶梯与 EADDRNOTAVAIL 双症状，逐层排除服务端与上游外部网络嫌疑",
+  "badge": "假设树",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "DNS P99=5014ms 且 EADDRNOTAVAIL=284/min",
+      "detail": "同时出现 5s 阶梯与本地建连报错，先查服务端水位",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "CoreDNS CPU 或单次解析是否阻塞？",
+      "detail": "kubectl top pod + dig +stats api.stripe.com",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：CoreDNS 打满",
+      "detail": "CPU 仅 192m/188m(24%)，直连 dig 仅 2ms",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "宿主机 conntrack 是否有 UDP 撞表丢包？",
+      "detail": "conntrack -S | grep -E 'insert_failed|clash'",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：外部权威 DNS 丢包",
+      "detail": "本机 insert_failed=415、clash_resolve=1920",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "resolv.conf 放大倍数与本地端口水位？",
+      "detail": "cat /etc/resolv.conf && ss -s",
+      "tone": "purple"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因 A：ndots:5 10 倍放大 + UDP 竞态",
+      "detail": "4 搜索域×2 记录=10x(12k QPS) 触发 5s 重试",
+      "tone": "red"
+    },
+    {
+      "id": "r2",
+      "kind": "recommend",
+      "label": "锁定根因 B：TIME_WAIT 抽干临时端口",
+      "detail": "28190/28232 (99.85%)，26680 个 TIME_WAIT",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "24% / 2ms",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "下沉宿主机内核",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "本机丢弃",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "追查放大的源头",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "ndots:5 + 4 搜索域",
+      "tone": "red"
+    },
+    {
+      "from": "q3",
+      "to": "r2",
+      "label": "短连接占满端口池",
+      "tone": "red"
+    }
+  ],
+  "note": "精准 5000ms 延迟与 28190/28232 端口水位由同一高频短连接外部调用模式并发引爆，缺一不可。"
+}

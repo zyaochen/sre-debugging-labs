@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "五维显存与调度信号对照：拆穿 78920 MiB 恒定假象与算力不足误判",
+  "subtitle": "vLLM 启动即预分配 KV 显存池，nvidia-smi 无法区分空闲槽位与 99.4% 抢占饱和",
+  "badge": "信号对照",
+  "width": 1160,
+  "name_col_title": "观测信号",
+  "name_col_width": 185,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判陷阱",
+    "真实推理引擎语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.15, 1.15, 1.5, 0.8],
+  "rows": [
+    {
+      "name": "nvidia-smi 显存",
+      "subtitle": "memory.used / util",
+      "badge": "假象",
+      "tone": "slate",
+      "cells": [
+        "78920 / 81920 MiB，98%",
+        "以为显存泄漏或纯算力打满",
+        "vLLM 启动即预留显存池，98% 含大量重算空转",
+        "低（易误导）"
+      ]
+    },
+    {
+      "name": "KV Cache 占用率",
+      "subtitle": "gpu_cache_usage_perc",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "0.994（常态 0.65–0.82）",
+        "默认 GPU 面板常未接入",
+        "活跃请求已占满物理 Block，新 Decode 申请失败",
+        "极高（直接）"
+      ]
+    },
+    {
+      "name": "Prefix 命中率",
+      "subtitle": "prefix_cache_hit_rate",
+      "badge": "根因锚",
+      "tone": "purple",
+      "cells": [
+        "0.114（基线 0.78）",
+        "容易被归因于用户提问变长",
+        "首块哈希失配致复用失效，有效 KV 膨胀 2.6 倍",
+        "极高（根源）"
+      ]
+    },
+    {
+      "name": "抢占重算计数",
+      "subtitle": "num_preemptions_total",
+      "badge": "铁证",
+      "tone": "amber",
+      "cells": [
+        "1884 次（+94 次/分）",
+        "不查引擎日志极难察觉重算",
+        "每秒驱逐 1.57 请求×4096 Token，吞噬 35% 算力",
+        "极高（放大器）"
+      ]
+    },
+    {
+      "name": "调度队列与吞吐",
+      "subtitle": "vllm-engine.log",
+      "badge": "排错锚",
+      "tone": "green",
+      "cells": [
+        "Run 48 / Swap 19 / Pend 64",
+        "误把 18400 tok/s 当有效产出",
+        "重算抢占 Prefill 预算，新请求排队 2.13s 成悬崖",
+        "高（闭环证据）"
+      ]
+    }
+  ],
+  "note": "所有数据均来自 tools/forensics.py vllm_kv_preemption --seed 42 输出与 P1 告警现场快照。"
+}

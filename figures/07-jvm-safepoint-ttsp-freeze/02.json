@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪假线索并锁定 C2 计数循环",
+  "subtitle": "每步命令只验证一个互斥假设，从模糊 1.84s 冻屏逐层压缩到单线程 JIT 编译缺陷",
+  "badge": "假设树",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "P999 冻结 1.84s 但 GC 面板仅 16.4ms",
+      "detail": "先查统一日志拆解 Reaching vs At safepoint",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "G1 是否发生晋升失败或 Full GC？",
+      "detail": "grep 'Pause|Evacuation|Full' gc.log",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：G1 Mixed GC 晋升失败",
+      "detail": "At safepoint 实测仅 16.4ms，无 Full GC",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "磁盘写 gc.log 或 CPU 节流拖慢 TTSP？",
+      "detail": "iostat -xz 1 2 && cat cpu.stat",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：磁盘 I/O 与 OS 调度阻塞",
+      "detail": "iowait < 0.2%，无 CFS 节流与页错误抖动",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "哪条线程超时未进入安全点？",
+      "detail": "grep safepoint_timeout + jcmd VM.flags",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：JNI 临界区或 mmap 缺页",
+      "detail": "超时栈直接指向纯 Java 矩阵点积方法",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：C2 counted int loop 缺失轮询",
+      "detail": "-XX:-UseCountedLoopSafepoints + batch-scorer-3",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "GC 仅 16.4ms",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "TTSP 占 1834ms",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "磁盘与核均闲",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "定位慢入点线程",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "非 Native 阻塞",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "核对 VM.flags",
+      "tone": "red"
+    }
+  ],
+  "note": "在未确认 Reaching safepoint 占比前盲目调大堆内存或换 ZGC，无法消除未插入轮询点的计数循环阻塞。"
+}

@@ -1,0 +1,91 @@
+{
+  "type": "matrix_diff",
+  "title": "六大故障域「绿灯大盘假象」与「内核/运行时真相计数器」对照矩阵",
+  "subtitle": "常规均值大盘天然抹平亚秒级阻塞与维度失配，必须直接读取底层单调计数器证伪假线索",
+  "badge": "假象拆穿",
+  "width": 1160,
+  "name_col_title": "故障域（篇号）",
+  "name_col_width": 176,
+  "columns": [
+    "第一屏「绿灯」假象",
+    "最常诱导的错误动作",
+    "一锤定音的底层真相计数器",
+    "关键阈值与破案标志"
+  ],
+  "col_weights": [1.0, 1.0, 1.2, 1.0],
+  "rows": [
+    {
+      "name": "Linux 内核",
+      "subtitle": "DBG-01 ~ DBG-03",
+      "badge": "均值与视角盲区",
+      "tone": "blue",
+      "cells": [
+        "宿主机 CPU 35%、NVMe SMART 全绿、全机进程 RSS 仅占 28%",
+        "盲目扩应用副本、换坏盘或把高 oom_score 的 Java 进程当泄漏源",
+        "cpu.stat/PSI、/proc/meminfo(Dirty/Slab)、/proc/<pid>/stack",
+        "nr_throttled>50%、Dirty 撞硬线、被钉死 Slab 吃掉超半数内存"
+      ]
+    },
+    {
+      "name": "网络与边界",
+      "subtitle": "DBG-04 ~ DBG-06",
+      "badge": "包长与端口盲区",
+      "tone": "teal",
+      "cells": [
+        "后端错误率 0%、/healthz 小包 100% 绿、CoreDNS CPU 仅 24%",
+        "反复查应用日志、怀疑专线拥塞或盲目给 CoreDNS 翻倍扩容",
+        "conntrack -S、ping -M do -s、nstat TcpExt、/etc/resolv.conf",
+        "insert_failed>0、大包 0 通小包全通、clash_resolve 与端口耗尽"
+      ]
+    },
+    {
+      "name": "语言运行时",
+      "subtitle": "DBG-07 ~ DBG-09",
+      "badge": "口径与复用盲区",
+      "tone": "green",
+      "cells": [
+        "G1 GC 停顿仅 16ms、下游 RTT 稳在 6ms、下游错误率跌回 0.1%",
+        "调 GC 堆参数、拉下游群对峙或重启已恢复的后端服务",
+        "Safepoint 日志 TTSP、pprof goroutine/mutex、ss -tinp 与 H2 池",
+        "TTSP 占停顿 99%、Mutex 进饥饿 FIFO、单 TCP 钉死 100 僵尸流"
+      ]
+    },
+    {
+      "name": "存储与数据面",
+      "subtitle": "DBG-10 ~ DBG-12",
+      "badge": "静态资源盲区",
+      "tone": "amber",
+      "cells": [
+        "主从延迟 0 秒、交换机零丢包、24 个消费者 Pod 零重启低 CPU",
+        "强加二级索引、排查机架网络或机械扩容消费者实例数",
+        "SHOW ENGINE INNODB STATUS、Redis LATENCY/THP、consumer-groups",
+        "History List 超百万、THP=always 配 fork、单批耗时>poll 间隔"
+      ]
+    },
+    {
+      "name": "云原生控制面",
+      "subtitle": "DBG-13 ~ DBG-15",
+      "badge": "间接承压盲区",
+      "tone": "purple",
+      "cells": [
+        "etcd fsync 正常、集群 CPU/内存剩 40%、节点 df -h 仅用 38%",
+        "给 etcd 换盘、盲目加工作节点或只清理大体积日志文件",
+        "apiserver audit/APF 指标、Webhook failurePolicy、df -i 与 lsof +L1",
+        "无 RV=0 全量 LIST、自依赖 Fail 死锁、inode 99.6% 叠已删句柄"
+      ]
+    },
+    {
+      "name": "AI 与 GPU",
+      "subtitle": "DBG-16 ~ DBG-18",
+      "badge": "伪满载与静默盲区",
+      "tone": "red",
+      "cells": [
+        "全员 nvidia-smi 100%、QPS 仅涨 15%、训练进程未崩溃继续跑",
+        "误判算力打满要求翻倍加卡，或反复调学习率与清洗数据集",
+        "lspci LnkSta、ethtool PFC、DCGM Tensor、vLLM metrics、dmesg Xid",
+        "PCIe 降速叠 PFC 反压、Prefix 命中骤降抢占、单卡 DBE 传 NaN"
+      ]
+    }
+  ],
+  "note": "跨 18 案共同规律：凡是只看百分比均值、存活探针或应用层错误率，都会被至少 3 类高频假线索蒙蔽。"
+}

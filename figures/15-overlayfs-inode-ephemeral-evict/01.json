@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "磁盘剩 61.6% 却连环驱逐 Pod：五维取证信号对照拆穿容量假象",
+  "subtitle": "df -h 只统计块空间，对小文件与已删未关句柄吞噬 ext4 inode 表完全失明",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测信号",
+  "name_col_width": 180,
+  "columns": [
+    "故障现场实测",
+    "常见误判陷阱",
+    "真实内核与控制面语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.1, 1.15, 1.55, 0.78],
+  "rows": [
+    {
+      "name": "块空间 df -h",
+      "subtitle": "/var/lib/containerd",
+      "badge": "假象",
+      "tone": "slate",
+      "cells": [
+        "已用 192G / 500G（38%）",
+        "剩余 308G，排除磁盘满嫌疑",
+        "仅反映数据块占用，不体现 inode 剩余配额",
+        "低（易盲区）"
+      ]
+    },
+    {
+      "name": "索引节点 df -i",
+      "subtitle": "ext4 固定 419 万表",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "4194304 / 4194304（100%）",
+        "默认监控常未采集 files_free",
+        "IFree=0，任何新建文件或解压层立即 ENOSPC",
+        "极高（直接）"
+      ]
+    },
+    {
+      "name": "upperdir 直方图",
+      "subtitle": "overlayfs snapshots",
+      "badge": "源头",
+      "tone": "amber",
+      "cells": [
+        "48912 占 361.2 万个文件",
+        "du -sh 仅数百 MB 易被忽略",
+        "单目录吞噬 86.1% 全盘 inode，源头精准落点",
+        "极高（定位）"
+      ]
+    },
+    {
+      "name": "已删句柄 lsof +L1",
+      "subtitle": "unlink 后未 close",
+      "badge": "叠加",
+      "tone": "purple",
+      "cells": [
+        "1842 个 deleted 活跃句柄",
+        "删完文件以为 inode 立即释放",
+        "进程未关 fd 时内核持续钉死对应 inode 与块",
+        "高（残留项）"
+      ]
+    },
+    {
+      "name": "Kubelet 节点状态",
+      "subtitle": "describe node",
+      "badge": "触发器",
+      "tone": "blue",
+      "cells": [
+        "imagefs.inodesFree < 5%",
+        "只看事件 ENOSPC 误怪镜像仓",
+        "剩余 0.4% 越过硬驱逐线，连环驱逐 27 Pod",
+        "极高（机制）"
+      ]
+    }
+  ],
+  "note": "所有数据均来自 tools/forensics.py overlayfs_inode_evict --seed 42 输出与 node-worker-412 现场采样。"
+}
