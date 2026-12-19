@@ -1,0 +1,130 @@
+{
+  "type": "spacetime",
+  "title": "128B 会话小文件泄漏如何经 OverlayFS 与 ext4 引发 27 Pod 连环驱逐",
+  "subtitle": "每分钟数千零散文件持续写入 upperdir，叠加已删未关句柄击穿 imagefs.inodesFree 5% 红线",
+  "badge": "因果时序",
+  "width": 1160,
+  "lane_height": 100,
+  "nodes": [
+    {
+      "id": "cron",
+      "label": "容器定时任务",
+      "role": "/tmp/php-sess-cache",
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "ovl",
+      "label": "OverlayFS 读写层",
+      "role": "snapshots/48912/fs",
+      "tone": "blue",
+      "icon": "server"
+    },
+    {
+      "id": "ext4",
+      "label": "ext4 索引节点表",
+      "role": "固定 4194304 上限",
+      "tone": "red",
+      "icon": "server"
+    },
+    {
+      "id": "kubelet",
+      "label": "Kubelet 驱逐循环",
+      "role": "node-worker-412",
+      "tone": "purple",
+      "icon": "bolt"
+    }
+  ],
+  "messages": [
+    {
+      "from": "cron",
+      "to": "ovl",
+      "t1": 0.4,
+      "t2": 1.3,
+      "label": "每分写 2062 个 128B 文件",
+      "tone": "amber"
+    },
+    {
+      "from": "ovl",
+      "to": "ext4",
+      "t1": 1.6,
+      "t2": 2.5,
+      "label": "分配 upperdir inode",
+      "tone": "blue"
+    },
+    {
+      "from": "ext4",
+      "to": "kubelet",
+      "t1": 4.8,
+      "t2": 5.8,
+      "label": "IFree 跌破 5%（剩 0.4%）",
+      "tone": "red"
+    },
+    {
+      "from": "kubelet",
+      "to": "ovl",
+      "t1": 6.4,
+      "t2": 7.4,
+      "label": "触发 DiskPressure 驱逐",
+      "tone": "purple"
+    },
+    {
+      "from": "ext4",
+      "to": "kubelet",
+      "t1": 8.4,
+      "t2": 9.5,
+      "label": "新容器建层返回 ENOSPC",
+      "tone": "red",
+      "dashed": true
+    }
+  ],
+  "events": [
+    {
+      "node": "cron",
+      "t": 2.8,
+      "label": "1842 句柄 unlink 未 close",
+      "tone": "amber",
+      "kind": "dot"
+    },
+    {
+      "node": "ext4",
+      "t": 4.4,
+      "label": "累计 361.2 万文件（86.1%）",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "kubelet",
+      "t": 6.2,
+      "t2": 9.6,
+      "label": "连环驱逐 27 个业务 Pod（t=18h–22h）",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "below"
+    },
+    {
+      "node": "ext4",
+      "t": 8.0,
+      "label": "IFree 归零（100%）",
+      "tone": "red",
+      "kind": "crash"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "ovl",
+      "t": 3.4,
+      "side": "top",
+      "tone": "amber",
+      "text": "未挂载独立 emptyDir 时，容器内写 /tmp 全部落入宿主 imagefs 的 upperdir"
+    },
+    {
+      "node": "kubelet",
+      "t": 3.6,
+      "side": "bottom",
+      "tone": "blue",
+      "text": "df -h 仅从 36.2% 缓慢升至 38.4%，块空间告警全程静默"
+    }
+  ],
+  "note": "Kubelet 驱逐仅终止 Pod，若镜像层 GC 或孤儿句柄未立即回收，节点仍在 0% 空闲 inode 下拒绝新容器启动。"
+}

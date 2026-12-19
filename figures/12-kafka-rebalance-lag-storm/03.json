@@ -1,0 +1,149 @@
+{
+  "type": "spacetime",
+  "title": "Eager Rebalance 活锁时序：357s 批处理越过 300s 红线触发全组停摆与重放",
+  "subtitle": "KIP-62 后台心跳虽存活，但主线程超期触发主动 LeaveGroup，Coordinator 启动全局 STW 并废掉在途提交",
+  "badge": "时序取证",
+  "width": 1160,
+  "lane_height": 102,
+  "nodes": [
+    {
+      "id": "main",
+      "label": "billing-07 主线程",
+      "role": "poll() 同步处理",
+      "tone": "blue",
+      "icon": "server"
+    },
+    {
+      "id": "hb",
+      "label": "billing-07 心跳线程",
+      "role": "KIP-62 后台守护",
+      "tone": "teal",
+      "icon": "clock"
+    },
+    {
+      "id": "coord",
+      "label": "GroupCoordinator",
+      "role": "Broker id:2",
+      "tone": "red",
+      "icon": "crown"
+    },
+    {
+      "id": "peers",
+      "label": "其余 23 个成员",
+      "role": "range 协议全组",
+      "tone": "amber",
+      "icon": "server"
+    }
+  ],
+  "messages": [
+    {
+      "from": "coord",
+      "to": "main",
+      "t1": 0.4,
+      "t2": 1.1,
+      "label": "poll() 拉取 500 条",
+      "tone": "blue"
+    },
+    {
+      "from": "hb",
+      "to": "coord",
+      "t1": 1.8,
+      "t2": 2.5,
+      "label": "Heartbeat 正常(每 3s)",
+      "tone": "teal",
+      "dashed": true
+    },
+    {
+      "from": "hb",
+      "to": "coord",
+      "t1": 4.9,
+      "t2": 5.6,
+      "label": "300s 到期发 LeaveGroup",
+      "tone": "red"
+    },
+    {
+      "from": "coord",
+      "to": "peers",
+      "t1": 5.8,
+      "t2": 6.6,
+      "label": "REBALANCE_IN_PROGRESS",
+      "tone": "red"
+    },
+    {
+      "from": "peers",
+      "to": "coord",
+      "t1": 6.9,
+      "t2": 7.6,
+      "label": "全组吊销分区并 JoinGroup",
+      "tone": "amber"
+    },
+    {
+      "from": "main",
+      "to": "coord",
+      "t1": 8.2,
+      "t2": 9.0,
+      "label": "357s 结束提交 Offset",
+      "tone": "blue"
+    },
+    {
+      "from": "coord",
+      "to": "main",
+      "t1": 9.3,
+      "t2": 10.1,
+      "label": "ILLEGAL_GENERATION 拒收",
+      "tone": "red",
+      "dashed": true
+    }
+  ],
+  "events": [
+    {
+      "node": "main",
+      "t": 1.2,
+      "t2": 8.0,
+      "label": "同步调外部风控 RPC：500 × 714ms ≈ 357s（未再进 poll）",
+      "tone": "amber",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "hb",
+      "t": 4.8,
+      "label": "t=300s 击穿 max.poll.interval",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "peers",
+      "t": 7.7,
+      "t2": 9.6,
+      "label": "Eager STW 窗口：全组 23 成员同步停消费等重分配",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "below"
+    },
+    {
+      "node": "main",
+      "t": 10.2,
+      "label": "抛 CommitFailed 并重放 500 条",
+      "tone": "red",
+      "kind": "crash"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "hb",
+      "t": 3.2,
+      "side": "top",
+      "tone": "teal",
+      "text": "0~300s 期间心跳全绿，监控看不见任何掉线征兆"
+    },
+    {
+      "node": "coord",
+      "t": 8.0,
+      "side": "bottom",
+      "tone": "red",
+      "text": "Gen 递增使 357s 算力全部作废，接盘成员从旧 Offset 重算再超时"
+    }
+  ],
+  "note": "只要外部风控单条耗时超过 600ms，默认 max.poll.records=500 就会让任一成员在 300s 内来不及第二次 poll()，形成链式传导。"
+}

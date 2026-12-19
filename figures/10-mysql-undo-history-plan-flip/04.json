@@ -1,0 +1,70 @@
+{
+  "type": "log_tape",
+  "title": "Purge 阻塞如何撑爆 Undo 链表并污染二级索引统计页",
+  "subtitle": "对比基线稳态与长事务阻断 90 分钟后的 Undo History List 与索引叶子页物理形态",
+  "badge": "存储内部态",
+  "width": 1140,
+  "panels": [
+    {
+      "label": "基线稳态（History List ≈ 1.2 万，走 idx_user_created，P99 = 6.4ms）",
+      "callout": "Purge 紧跟写入清理旧版本，叶子页紧凑，统计采样准确命中 idx_user_created",
+      "replicas": [
+        {
+          "label": "Undo History 链表",
+          "role": "Purge 正常推进",
+          "icon": "bolt",
+          "tone": "green",
+          "entries": [
+            {"idx": "T-3", "term": "trx ..001", "cmd": "已 Purge 回收", "state": "empty"},
+            {"idx": "T-2", "term": "trx ..004", "cmd": "已 Purge 回收", "state": "empty"},
+            {"idx": "T-1", "term": "trx ..008", "cmd": "待回收(1.2万)", "state": "committed"},
+            {"idx": "Now", "term": "trx ..009", "cmd": "活跃短事务", "state": "uncommitted"}
+          ]
+        },
+        {
+          "label": "二级索引叶子页",
+          "role": "idx_user_created",
+          "icon": "server",
+          "tone": "blue",
+          "entries": [
+            {"idx": "P1", "term": "clean", "cmd": "紧凑有效记录", "state": "committed"},
+            {"idx": "P2", "term": "clean", "cmd": "极少删标记录", "state": "committed"},
+            {"idx": "P3", "term": "stats", "cmd": "20页采样准确", "state": "committed"},
+            {"idx": "Plan", "term": "18行", "cmd": "点查回表 6.4ms", "state": "committed"}
+          ]
+        }
+      ]
+    },
+    {
+      "label": "故障现场（ACTIVE 5400s，History List = 420.5 万，翻车走 idx_created_at，P99 = 268ms）",
+      "callout": "trx 978412009 钉死 Purge 水位，420 万旧版本与删标残留引发采样漂移与 22933 倍扫描放大",
+      "replicas": [
+        {
+          "label": "Undo History 链表",
+          "role": "Purge 停摆 90min",
+          "icon": "crash",
+          "tone": "red",
+          "entries": [
+            {"idx": "Pin", "term": "978412009", "cmd": "BI 长事务钉死", "state": "conflict"},
+            {"idx": "+30m", "term": "+140万", "cmd": "Undo 积压不回收", "state": "ghost"},
+            {"idx": "+55m", "term": "+257万", "cmd": "触发重采样翻车", "state": "conflict"},
+            {"idx": "+90m", "term": "984120441", "cmd": "累计 420.5 万", "state": "conflict"}
+          ]
+        },
+        {
+          "label": "索引页与优化器",
+          "role": "成本估算失真",
+          "icon": "zzz",
+          "tone": "amber",
+          "entries": [
+            {"idx": "Leaf", "term": "bloat", "cmd": "大量 delete-mark", "state": "ghost"},
+            {"idx": "Dive", "term": "drift", "cmd": "统计高估回表代价", "state": "conflict"},
+            {"idx": "Trap", "term": "LIMIT 20", "cmd": "假设 user 均匀分布", "state": "ghost"},
+            {"idx": "Flip", "term": "41.2万行", "cmd": "逆扫过滤 264.9ms", "state": "conflict"}
+          ]
+        }
+      ]
+    }
+  ],
+  "note": "二级索引不存 trx_id，命中 delete-mark 记录或页面最大 trx_id 高于 ReadView 时须回聚簇索引并沿 Undo 链回溯可见性。"
+}

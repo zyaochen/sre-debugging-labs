@@ -1,0 +1,73 @@
+{
+  "type": "matrix_diff",
+  "title": "表面指标为何集体误导：五维取证对照拆穿全员 100% 假象",
+  "subtitle": "将值班大盘最易误判的表象与底层硬件/驱动计数器并列核对，避免误杀存储或整机架节点",
+  "badge": "信号对照",
+  "width": 1160,
+  "name_col_title": "取证维度",
+  "name_col_width": 210,
+  "columns": [
+    "值班常见误判",
+    "终端实测证据",
+    "底层物理真相"
+  ],
+  "col_weights": [1.0, 1.15, 1.25],
+  "rows": [
+    {
+      "name": "nvidia-smi GPU Util",
+      "subtitle": "表面全员满载",
+      "badge": "高危误导",
+      "tone": "red",
+      "cells": [
+        "1024 卡全是 100%，误以为算力吃满",
+        "GR_ENGINE=0.99 但 PIPE_TENSOR=0.22",
+        "NCCL 轮询内核占住图形引擎自旋等包，矩阵单元闲置"
+      ]
+    },
+    {
+      "name": "DataLoader 读盘",
+      "subtitle": "存储带宽猜想",
+      "badge": "已证伪",
+      "tone": "slate",
+      "cells": [
+        "步时翻倍首先怀疑共享存储 IO 排队",
+        "dataloader_wait_ms_p99 = 11.4 ms",
+        "仅占 2.94s 步时 0.39%，瓶颈在 1640ms AllReduce"
+      ]
+    },
+    {
+      "name": "PCIe 链路协商",
+      "subtitle": "0000:41:00.0",
+      "badge": "决定铁证",
+      "tone": "red",
+      "cells": [
+        "节点未掉线、驱动未报错即认为硬件正常",
+        "127 台 32GT/s x16，1 台 8GT/s x8",
+        "Gen5 x16 跌至 Gen3 x8，原生带宽缩水 8 倍至 7.88 GB/s"
+      ]
+    },
+    {
+      "name": "RoCEv2 网卡计数",
+      "subtitle": "ethtool -S enp65s0f0np0",
+      "badge": "反压证据",
+      "tone": "amber",
+      "cells": [
+        "只看物理口无丢包就判断 RDMA 网络健康",
+        "rx_prio3_pause 46.4 万 (+12.8k/s)",
+        "400G 线速持续 XOFF 暂停，ECN 标记 192 万次仍压不住"
+      ]
+    },
+    {
+      "name": "leaf-sw-09 机架",
+      "subtitle": "16 台同组节点",
+      "badge": "防误杀",
+      "tone": "purple",
+      "cells": [
+        "16 台节点都报 PFC 告警，准备踢掉整机架",
+        "Rank 580 busbw 41.2 vs peers 368 GB/s",
+        "仅 gpu-073 为源头，其余 15 台是 PFC 队头阻塞受害者"
+      ]
+    }
+  ],
+  "note": "只看 nvidia-smi 与交换机丢包率会错过全部真相；必须交叉核对 DCGM Tensor 管线、lspci LnkSta 与 Pause 增量。"
+}

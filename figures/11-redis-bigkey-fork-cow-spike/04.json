@@ -1,0 +1,89 @@
+{
+  "type": "state_machine",
+  "title": "THP=always 下 RDB fork 与 2MB 大页 Copy-on-Write 放大状态机",
+  "subtitle": "主线程先因拷贝 38.4GB 页表同步冻结，随后在子进程存续期间持续遭受 2MB 大页缺页复制拖累",
+  "badge": "内核状态机",
+  "width": 1140,
+  "row_height": 172,
+  "states": [
+    {
+      "id": "normal",
+      "label": "NORMAL 平稳服务",
+      "sub": "84,210 ops/s，命令 P99 1.8ms",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "bolt"
+    },
+    {
+      "id": "forking",
+      "label": "FORK_STALL 页表冻结",
+      "sub": "复制 38.4GB 页表+置只读，停摆 428ms",
+      "row": 0,
+      "col": 1,
+      "tone": "red",
+      "icon": "zzz"
+    },
+    {
+      "id": "cow_storm",
+      "label": "THP_COW 写放大风暴",
+      "sub": "改 1 字节拷 2MB，脏页飙至 2.14GB",
+      "row": 1,
+      "col": 1,
+      "tone": "purple",
+      "icon": "crash"
+    },
+    {
+      "id": "bigkey_drain",
+      "label": "BIGKEY_QUEUE 串联泄洪",
+      "sub": "HGETALL 184ms 叠 842 客户端排队",
+      "row": 1,
+      "col": 0,
+      "tone": "amber",
+      "icon": "clock"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "normal",
+      "to": "forking",
+      "label": "整点 BGSAVE 触发 fork()",
+      "tone": "red",
+      "curve": 35
+    },
+    {
+      "from": "forking",
+      "to": "bigkey_drain",
+      "label": "fork 返回恰遇 HGETALL",
+      "tone": "amber",
+      "curve": -25
+    },
+    {
+      "from": "bigkey_drain",
+      "to": "cow_storm",
+      "label": "恢复高频写入触发写缺页",
+      "tone": "purple",
+      "curve": 35
+    },
+    {
+      "from": "cow_storm",
+      "to": "cow_storm",
+      "label": "30s 内持续 2MB 缺页拷贝",
+      "tone": "red",
+      "dashed": true
+    },
+    {
+      "from": "cow_storm",
+      "to": "normal",
+      "label": "RDB 子进程退出解除只读",
+      "tone": "green",
+      "curve": -80
+    }
+  ],
+  "guards": [
+    "不变量 1：fork() 阻塞时长与实例 RSS 内存规模和页表体积正相关，38.4GB 实例在页表拷贝期主线程完全停止响应",
+    "不变量 2：THP=[always] 将 COW 最小拷贝粒度从 4KB 放大至 2MB（512 倍），小幅随机写即可制造 GB 级私有脏页",
+    "不变量 3：单线程事件循环将 fork 停顿与后续 O(N) BigKey 命令串行累加，并放大 842 个活跃连接的排队尾延迟"
+  ],
+  "note": "对应 Linux 内核 fork()->dup_mm()->copy_page_range 与缺页路径 do_huge_pmd_wp_page 及 Redis aeProcessEvents。"
+}

@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪磁盘与 OOM 并锁定 poll 超时",
+  "subtitle": "按成本由低到高逐条核验，每条命令只做单一互斥判决，防止在集群侧盲目扩容",
+  "badge": "假设树",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "Lag 飙升至 1.84M (+36.5k/min) 且 0 节点宕机",
+      "detail": "先查消费组状态与代际，再查 Broker 与 Pod",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "Broker 磁盘或网络是否拖慢 Fetch？",
+      "detail": "iostat -xz nvme0n1 & FetchRequest P99",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索 RH-1：Broker I/O 瓶颈",
+      "detail": "w_await=0.85ms, %util=9.4%, Fetch < 3ms",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "消费者 Pod 是否 OOM 重启或心跳超时？",
+      "detail": "kubectl get pods & session.timeout 日志",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索 RH-2：Pod 崩溃与网络分区",
+      "detail": "24 Pod 均 RESTARTS=0，后台心跳正常",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "Group Generation 是否高频递增且停在 Rebalance？",
+      "detail": "kafka-consumer-groups --describe --state",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "若 Gen 稳定：转查单分区热点或纯吞吐不足",
+      "detail": "按分区 Lag 分布核查 Key 倾斜",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：max.poll.interval.ms 击穿活锁",
+      "detail": "batch=500 耗时 357s > 300s；Gen 412->431",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "磁盘极轻",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "排除服务端",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "零重启/心跳活",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "查协议协调层",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "Gen 静止",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "PreparingRebalance",
+      "tone": "red"
+    }
+  ],
+  "note": "严禁在未查 Group Generation 之前盲目给 Broker 扩盘或重启消费 Pod，滚动重启只会雪上加霜地叠加新一轮 Eager Rebalance。"
+}

@@ -1,0 +1,134 @@
+{
+  "type": "spacetime",
+  "title": "一次 16.4ms Young GC 为何冻结全部 256 条线程长达 1.85 秒",
+  "subtitle": "batch-scorer-3 在 C2 计数循环里省略安全点轮询，其余 255 条业务线程全部挂起干等 1834ms",
+  "badge": "时间线",
+  "width": 1140,
+  "lane_height": 100,
+  "nodes": [
+    {
+      "id": "vm",
+      "label": "VMThread",
+      "role": "Safepoint 协调者",
+      "tone": "purple",
+      "icon": "crown"
+    },
+    {
+      "id": "biz",
+      "label": "255 业务线程",
+      "role": "在线实时定价",
+      "tone": "blue",
+      "icon": "server"
+    },
+    {
+      "id": "scorer",
+      "label": "batch-scorer-3",
+      "role": "2 亿次 int 循环",
+      "tone": "red",
+      "icon": "bolt"
+    },
+    {
+      "id": "jmx",
+      "label": "JMX / Prometheus",
+      "role": "GC 停顿面板",
+      "tone": "green",
+      "icon": "clock"
+    }
+  ],
+  "messages": [
+    {
+      "from": "biz",
+      "to": "vm",
+      "t1": 0.4,
+      "t2": 1.1,
+      "label": "Eden 满申请 G1Collect",
+      "tone": "blue"
+    },
+    {
+      "from": "vm",
+      "to": "biz",
+      "t1": 1.3,
+      "t2": 2.0,
+      "label": "武装 Polling Page 陷阱",
+      "tone": "purple"
+    },
+    {
+      "from": "vm",
+      "to": "scorer",
+      "t1": 1.6,
+      "t2": 2.5,
+      "label": "无回边轮询指令(跳过)",
+      "tone": "red",
+      "dashed": true
+    },
+    {
+      "from": "scorer",
+      "to": "vm",
+      "t1": 8.0,
+      "t2": 8.7,
+      "label": "退出循环触发 poll 挂起",
+      "tone": "amber"
+    },
+    {
+      "from": "vm",
+      "to": "jmx",
+      "t1": 9.3,
+      "t2": 10.1,
+      "label": "仅上报 At safepoint 16.4ms",
+      "tone": "green"
+    }
+  ],
+  "events": [
+    {
+      "node": "biz",
+      "t": 2.1,
+      "t2": 9.4,
+      "label": "业务线程全程冻结 1850.6ms（TTSP 1834.17ms + GC 16.4ms）",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "scorer",
+      "t": 2.6,
+      "t2": 7.9,
+      "label": "独占单核狂跑 2 亿次 int 乘法不检查安全点",
+      "tone": "amber",
+      "kind": "gc_pause",
+      "pos": "below"
+    },
+    {
+      "node": "vm",
+      "t": 5.5,
+      "label": "1000ms 超时告警",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "vm",
+      "t": 8.8,
+      "t2": 9.5,
+      "label": "实际 G1 回收 16.4ms",
+      "tone": "green",
+      "kind": "gc_pause",
+      "pos": "above"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "vm",
+      "t": 3.8,
+      "side": "top",
+      "tone": "purple",
+      "text": "Reaching safepoint（TTSP）高达 1834.17ms，占总冻结时长 99.1%"
+    },
+    {
+      "node": "jmx",
+      "t": 6.2,
+      "side": "bottom",
+      "tone": "green",
+      "text": "GarbageCollectorMXBean 只计 At safepoint，面板绿灯掩盖 1.84s 全局停摆"
+    }
+  ],
+  "note": "所有耗时与 tools/forensics.py jvm_ttsp_freeze --seed 42 输出一致：Reaching 1834.17ms + Cleanup 0.41ms + At safepoint 16.4ms。"
+}

@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 Eager 活锁到免疫治理：消费组重平衡与背压的四阶演进",
+  "subtitle": "止血先压缩单批处理窗口，再升级增量协作协议与静态成员身份，最终在架构层把慢 I/O 彻底移出 poll 线程",
+  "badge": "防复发路径",
+  "width": 1160,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "第 1 阶 · 1 分钟止血",
+      "title": "压缩单批与硬超时护栏",
+      "problem": "默认 max.poll.records=500 撞上 710ms 慢 RPC，单批 357s 必穿 300s",
+      "breakthrough": "降至 max.poll.records=50（单批 35.5s）并给风控 RPC 设硬超时与熔断",
+      "new_pain": "仍使用 Eager range 协议，滚动发布或单节点波动仍会触发全组停顿",
+      "tone": "red"
+    },
+    {
+      "era": "第 2 阶 · 协议增量升级",
+      "title": "切至 CooperativeStickyAssignor",
+      "problem": "Eager 协议每次重平衡都要求全部 24 个成员先吊销全部分区再重领",
+      "breakthrough": "采用 KIP-429 增量协作粘性分配，仅回收确需迁移的极少数分区",
+      "new_pain": "若发布窗口短于心跳超时，Pod 短暂重启仍可能引发一次局部重分配",
+      "tone": "amber"
+    },
+    {
+      "era": "第 3 阶 · 身份稳态化",
+      "title": "启用 Static Membership (KIP-345)",
+      "problem": "动态成员重启会立刻触发 LeaveGroup 与新成员加入双次重平衡",
+      "breakthrough": "配置唯一 group.instance.id 与合理 session.timeout.ms，短重启免重平衡",
+      "new_pain": "成员身份虽稳，若同步业务仍长耗时仍会因 poll 超期被主动摘除",
+      "tone": "teal"
+    },
+    {
+      "era": "第 4 阶 · 架构级免疫",
+      "title": "异步背压 + KIP-848 下一代协议",
+      "problem": "同步处理模型天然把外部慢 RPC 延迟耦合进消费者存活探针",
+      "breakthrough": "poll 主线程解耦至有界工作池并配 pause()/resume()，演进至 KIP-848 服务端协调",
+      "new_pain": "需按分区严格保序提交位移并建立重平衡速率与 poll 间隔 P99 前置告警",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "切忌盲目调大 max.poll.interval.ms",
+      "text": "把它改成 30 分钟虽可暂时掩盖超时，却会让真正假死的消费者占着分区半小时不释放，故障检测 MTTR 恶化 6 倍。",
+      "tone": "amber"
+    },
+    {
+      "title": "监控必须跑在 Lag 告警之前",
+      "text": "为 rebalance-rate-per-hour、poll-idle-ratio-avg 与 max-poll-interval 占比建 P2 预警，比盯 Lag 总量早 10 分钟介入。",
+      "tone": "blue"
+    }
+  ],
+  "note": "KIP-429 滚切需两阶段发布（先配 [RangeAssignor, CooperativeStickyAssignor]，全员生效后再移除 RangeAssignor）避免混合协议报错。"
+}

@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "为什么 top 和 ps 合计仅 36.2GiB 却掩盖了 79.8GiB 内核内存黑洞",
+  "subtitle": "用户态工具只统计进程映射页（RSS），内核 SLUB 分配器吃掉的 79.84GiB Slab 在常规进程视图中完全隐身",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测维度",
+  "name_col_width": 175,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判陷阱",
+    "真实内核语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.15, 1.15, 1.5, 0.8],
+  "rows": [
+    {
+      "name": "进程 RSS 汇总",
+      "subtitle": "top / ps aux",
+      "badge": "盲区",
+      "tone": "slate",
+      "cells": [
+        "全机合计 36.2 GiB / 128 GiB",
+        "还有 91.8 GiB 空闲，不应 OOM",
+        "仅统计用户态匿名页与文件映射，不含内核 Slab",
+        "低（漏看内核）"
+      ]
+    },
+    {
+      "name": "被杀进程画像",
+      "subtitle": "pid=29411 (java)",
+      "badge": "假象",
+      "tone": "amber",
+      "cells": [
+        "anon-rss 13.55 GiB，连续两周平稳",
+        "OOM 杀 Java 必是堆或堆外泄漏",
+        "仅因单进程体积最大 oom_score 居首而充当替罪羊",
+        "低（误导方向）"
+      ]
+    },
+    {
+      "name": "/proc/meminfo",
+      "subtitle": "Slab / SReclaimable",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "Slab 79.84 GiB，SReclaimable 66.81 GiB",
+        "误以为计入 SReclaimable 就一定可回收",
+        "MemAvailable 仅剩 1.13 GiB，dentry 被钉死",
+        "极高（定位层）"
+      ]
+    },
+    {
+      "name": "slabtop 对象榜",
+      "subtitle": "slabtop -o -s c",
+      "badge": "铁证",
+      "tone": "purple",
+      "cells": [
+        "dentry 3.62 亿条，占 66.81 GiB",
+        "忽视 kmalloc-512 与 kernfs 伴生暴涨",
+        "192B 对象填满 1725 万页，99% 活跃无法自动缩容",
+        "极高（锁定池）"
+      ]
+    },
+    {
+      "name": "dmesg OOM 转储",
+      "subtitle": "Node 0 水位快照",
+      "badge": "闭环锚",
+      "tone": "green",
+      "cells": [
+        "slab_reclaimable 70055362 kB 难缩容",
+        "只看 Killed process 行而跳过 Node 行",
+        "直接证实回收器扫完名义可回收页仍无页可分",
+        "极高（终审判据）"
+      ]
+    }
+  ],
+  "note": "所有数值来自 tools/forensics.py slab_dentry_oom --seed 42 输出；排 OOM 必先核对 Slab 与 SReclaimable 钉死状态。"
+}

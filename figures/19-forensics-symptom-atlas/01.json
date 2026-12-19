@@ -1,0 +1,95 @@
+{
+  "type": "decision_tree",
+  "title": "P0/P1 前 5 分钟症状路由决策树：先判延迟形态与错误边界，再直奔六大域首条只读命令",
+  "subtitle": "从第一屏残缺告警出发，用 3 个二元切分在 5 分钟内收窄到具体故障域与首条保全命令",
+  "badge": "路由决策",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "root",
+      "kind": "question",
+      "label": "第一屏现象是延迟抖动、建连/吞吐报错，还是平台/算力异常？",
+      "tone": "amber"
+    },
+    {
+      "id": "q_lat",
+      "kind": "question",
+      "label": "宿主机或运行时表面绿灯，但业务周期性冻结或毛刺？",
+      "tone": "blue"
+    },
+    {
+      "id": "q_net_data",
+      "kind": "question",
+      "label": "报错落在建连/大包/解析，还是慢查询/积压/同步卡顿？",
+      "tone": "teal"
+    },
+    {
+      "id": "q_k8s_ai",
+      "kind": "question",
+      "label": "故障发生在控制面/节点驱逐，还是千卡训练与大模型推理？",
+      "tone": "purple"
+    },
+    {
+      "id": "d_os",
+      "kind": "recommend",
+      "label": "Linux 内核域（DBG-01~03）",
+      "detail": "查 cpu.stat/PSI、/proc/meminfo 脏页与 Slab",
+      "tone": "blue"
+    },
+    {
+      "id": "d_rt",
+      "kind": "recommend",
+      "label": "语言运行时域（DBG-07~09）",
+      "detail": "查 JVM TTSP、Go pprof/mutex、H2 单连接状态",
+      "tone": "green"
+    },
+    {
+      "id": "d_net",
+      "kind": "recommend",
+      "label": "网络与边界域（DBG-04~06）",
+      "detail": "查 conntrack -S、ping -M do 与 resolv.conf",
+      "tone": "teal"
+    },
+    {
+      "id": "d_data",
+      "kind": "recommend",
+      "label": "存储与数据面（DBG-10~12）",
+      "detail": "查 InnoDB History、Redis fork/THP、Kafka 消费组",
+      "tone": "amber"
+    },
+    {
+      "id": "d_k8s",
+      "kind": "recommend",
+      "label": "云原生控制面（DBG-13~15）",
+      "detail": "查 APF/audit LIST、Webhook 策略与 df -i",
+      "tone": "purple"
+    },
+    {
+      "id": "d_ai",
+      "kind": "recommend",
+      "label": "AI 与 GPU 域（DBG-16~18）",
+      "detail": "查 lspci LnkSta/PFC、vLLM KV 抢占与 Xid/ECC",
+      "tone": "blue"
+    },
+    {
+      "id": "anti",
+      "kind": "antipattern",
+      "label": "禁止盲目重启",
+      "detail": "先 30 秒落盘只读计数器，否则清空现场并反复复发",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {"from": "root", "to": "q_lat", "label": "高尾延迟 / 冻屏", "tone": "blue"},
+    {"from": "root", "to": "q_net_data", "label": "超时 / 504 / Lag", "tone": "teal"},
+    {"from": "root", "to": "q_k8s_ai", "label": "控制面 / GPU 异常", "tone": "purple"},
+    {"from": "q_lat", "to": "d_os", "label": "宿主机或容器级冻结", "tone": "blue"},
+    {"from": "q_lat", "to": "d_rt", "label": "单进程停顿或僵死", "tone": "green"},
+    {"from": "q_net_data", "to": "d_net", "label": "SYN/MTU/DNS 层", "tone": "teal"},
+    {"from": "q_net_data", "to": "d_data", "label": "DB/缓存/MQ 层", "tone": "amber"},
+    {"from": "q_k8s_ai", "to": "d_k8s", "label": "K8s 准入/驱逐", "tone": "purple"},
+    {"from": "q_k8s_ai", "to": "d_ai", "label": "训练步时/TTFT/NaN", "tone": "blue"},
+    {"from": "q_lat", "to": "anti", "label": "直接杀进程", "tone": "red"}
+  ],
+  "note": "所有分支第一步均为 30 秒无损只读保全，再结合业务错误预算决定摘流、切流或参数热止血。"
+}

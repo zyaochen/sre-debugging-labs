@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：二分 ping 与 ss 指标锁定跨隧道 PMTU 黑洞",
+  "subtitle": "每步终端采样只证伪一条互斥假说，从模糊超时迅速收敛至 1420B 隧道边界与 ICMP 拦截",
+  "badge": "假设树",
+  "width": 1140,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "小包 /healthz 全绿、大包 RPC 98.6% 超时",
+      "detail": "先判别链路拥塞还是包长阶跃黑洞",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "小包 RTT 与丢包是否恶化？",
+      "detail": "ping -M do -s 1392 -c 2 10.64.2.15",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：跨区专线拥塞",
+      "detail": "RTT 稳在 1.84ms，1392B 载荷 0% 丢包",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "大包是否已送达对端等待服务端处理？",
+      "detail": "ss -tin dst 10.64.2.15 查 Send-Q/retrans",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：gRPC 服务端卡死",
+      "detail": "本端 Send-Q 48,120B 且 mss:1448 重传 5 次",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "载荷越过 1420B 是否 100% 丢包且无 ICMP？",
+      "detail": "ping -M do -s 1420 && nstat 查计数",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：TLS 或应用层帧错误",
+      "detail": "仅 1420B IP 边界陡降，应用协议未报错",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：1420B 隧道 PMTU 黑洞",
+      "detail": "IcmpMsgInType3=0，tcp_mtu_probing=0",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "1.84ms 无丢包",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "链路底层通畅",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "未出本端队列",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "卡在网络传输",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "纯 IP 层分界",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "ICMP 3/4 为零",
+      "tone": "red"
+    }
+  ],
+  "note": "切忌在未做 DF 位二分 ping 前盲目扩容专线或重启 gRPC 服务端，重启无法改写路径 MTU。"
+}

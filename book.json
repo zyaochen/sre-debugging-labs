@@ -1,0 +1,23 @@
+{
+  "title": "生产故障现场取证与排障实录",
+  "repo": "sre-debugging-labs",
+  "github_user": "zyaochen",
+  "author": "陈子瑶",
+  "description": "18 起生产故障现场取证与排除法破案实录：残缺告警、干扰假线索、真实终端采样快照、纯标准库取证引擎 tools/forensics.py 与手绘矢量图，补齐从原理复盘到一线终端排障的最后一环。",
+  "prefix": "DBG",
+  "stages": [
+    "Linux系统与内核",
+    "网络与边界",
+    "语言运行时",
+    "存储与数据面",
+    "云原生与平台控制面",
+    "AI基础设施与GPU"
+  ],
+  "min_chars": 20000,
+  "max_chars": 44000,
+  "min_figs": 6,
+  "min_refs": 12,
+  "min_runbook_items": 0,
+  "max_inline_bold": 4,
+  "max_contrast": 2
+}

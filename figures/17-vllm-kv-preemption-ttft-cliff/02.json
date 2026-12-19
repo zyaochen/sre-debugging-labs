@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪冷启动与算力瓶颈并锁定 Prefix 失配",
+  "subtitle": "先用运行态指标隔离重启假说，再穿透 nvidia-smi 显存表象直击 KV 抢占与块哈希",
+  "badge": "假设树",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "QPS 仅涨 15.4% 却 TTFT 暴涨 12.5 倍",
+      "detail": "ttft_p99=2380ms，nvidia-smi 显示 78920 MiB / 98%",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "实例是否重启或触发 CUDA Graph 冷编译？",
+      "detail": "核对进程 uptime 与 vllm-engine.log 启动时间",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：权重重载/冷启动",
+      "detail": "连续运行 11 天零重启，模型权重常驻显存",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "是否纯算力不足或显存泄漏需加卡 2 倍？",
+      "detail": "查 /metrics KV 占用与 num_preemptions 速率",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：线性算力触顶/OOM",
+      "detail": "显存系预分配；+94/min 重算反噬 35% Prefill",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "KV 膨胀源于流量变长还是 Prefix 失效？",
+      "detail": "查 prefix_cache_hit_rate 并比对 Prompt 前 64 字节",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除自然业务长上下文突增",
+      "detail": "Prompt 长度未变，但命中率从 0.78 暴跌至 0.114",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：首部动态时间戳击穿 APC 哈希",
+      "detail": "有效 KV 膨胀 2.6 倍，QPS 越过 26 触发抢占悬崖",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "无重启记录",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "排除冷启动",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "发现连续重算",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "追查 KV 暴涨因",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "长度分布平稳",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "首部时间戳diff",
+      "tone": "red"
+    }
+  ],
+  "note": "未查 gpu_prefix_cache_hit_rate 就盲目扩容 2 倍 GPU，既浪费数万美元算力也掩盖 SDK 缓存击穿缺陷。"
+}

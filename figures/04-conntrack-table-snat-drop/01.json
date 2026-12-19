@@ -1,0 +1,150 @@
+{
+  "type": "spacetime",
+  "title": "首包 SYN 遭 nf_conntrack 静默丢弃触发 1s 与 3s 阶梯超时",
+  "subtitle": "tcpdump 在 eth0 抓到全部 3 次 SYN，但前两次在 Netfilter 阶段静默丢弃，后端零感知",
+  "badge": "建连时序",
+  "width": 1140,
+  "lane_height": 100,
+  "nodes": [
+    {
+      "id": "client",
+      "label": "上游调用方",
+      "role": "10.20.1.8:51422",
+      "tone": "blue",
+      "icon": "bolt"
+    },
+    {
+      "id": "eth0",
+      "label": "网关网卡驱动",
+      "role": "eth0 / tcpdump 点",
+      "tone": "teal",
+      "icon": "server"
+    },
+    {
+      "id": "ct",
+      "label": "nf_conntrack",
+      "role": "262053 / 262144 满",
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "backend",
+      "label": "后端应用",
+      "role": "10.20.9.40:8080",
+      "tone": "green",
+      "icon": "server"
+    }
+  ],
+  "messages": [
+    {
+      "from": "client",
+      "to": "eth0",
+      "t1": 0.4,
+      "t2": 1.0,
+      "label": "SYN #1 (seq 1001)",
+      "tone": "blue"
+    },
+    {
+      "from": "eth0",
+      "to": "ct",
+      "t1": 1.1,
+      "t2": 1.8,
+      "label": "insert_failed 丢弃",
+      "tone": "red",
+      "lost": true
+    },
+    {
+      "from": "client",
+      "to": "eth0",
+      "t1": 3.2,
+      "t2": 3.8,
+      "label": "SYN #2 (+1.01s RTO)",
+      "tone": "amber"
+    },
+    {
+      "from": "eth0",
+      "to": "ct",
+      "t1": 3.9,
+      "t2": 4.6,
+      "label": "table full 再丢弃",
+      "tone": "red",
+      "lost": true
+    },
+    {
+      "from": "client",
+      "to": "eth0",
+      "t1": 7.4,
+      "t2": 8.0,
+      "label": "SYN #3 (+2.01s RTO)",
+      "tone": "green"
+    },
+    {
+      "from": "eth0",
+      "to": "backend",
+      "t1": 8.1,
+      "t2": 9.1,
+      "label": "空出槽位放行建连",
+      "tone": "green"
+    },
+    {
+      "from": "backend",
+      "to": "client",
+      "t1": 9.3,
+      "t2": 10.3,
+      "label": "SYN-ACK（建连 3012ms）",
+      "tone": "green",
+      "dashed": true
+    }
+  ],
+  "events": [
+    {
+      "node": "client",
+      "t": 1.2,
+      "t2": 3.1,
+      "label": "等待 1s 初始 RTO",
+      "tone": "amber",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "client",
+      "t": 4.0,
+      "t2": 7.3,
+      "label": "指数退避等待 2s RTO",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "ct",
+      "t": 7.6,
+      "label": "旧 TIME_WAIT 过期腾槽",
+      "tone": "green",
+      "kind": "commit"
+    },
+    {
+      "node": "backend",
+      "t": 9.1,
+      "label": "仅见 1 次正常建连",
+      "tone": "green",
+      "kind": "commit"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "ct",
+      "t": 2.9,
+      "side": "bottom",
+      "tone": "red",
+      "text": "不回 RST 也不回 ICMP，调用方只能苦等 TCP SYN 指数重传（1s + 2s = 3s）"
+    },
+    {
+      "node": "backend",
+      "t": 5.5,
+      "side": "top",
+      "tone": "amber",
+      "text": "前两次 SYN 根本没到达后端网卡，因此后端应用日志与 ListenOverflows 均为 0"
+    }
+  ],
+  "note": "精确对应 tools/forensics.py conntrack_snat_drop --seed 42 快照 [3]：19:42:10.001 -> 11.012 -> 13.028。"
+}

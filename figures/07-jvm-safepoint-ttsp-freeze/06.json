@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：JVM Safepoint TTSP 陷阱四阶治理路径",
+  "subtitle": "先保日志与无偏采样现场再隔离打分任务，随后移除历史危险 JVM 参数并接入 TTSP 前置告警",
+  "badge": "处置路径",
+  "width": 1160,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜止血保全",
+      "title": "摘流隔离批量打分，固化日志与栈帧",
+      "problem": "盲目重启会冲掉 JVM 编译代码缓存与现场日志，且批量重算在其余节点立即复发",
+      "breakthrough": "动态开启 safepoint 日志，抓 VM.flags 与 async-profiler 采样，暂停或降级 batch-scorer",
+      "new_pain": "临时停掉批量打分池只能止血在线 P999，无法让离线计算任务恢复上线",
+      "tone": "red"
+    },
+    {
+      "era": "1–15 分钟｜参数修复",
+      "title": "清理 -XX:-UseCountedLoopSafepoints",
+      "problem": "历史遗留 JVM 模板显式禁用计数循环安全点，导致 C2 Loop Strip Mining 彻底失效",
+      "breakthrough": "恢复 +UseCountedLoopSafepoints 与 LoopStripMiningIter=1000，TTSP 从 1834ms 降至 0.8ms",
+      "new_pain": "长循环之外的 mmap 缺页、JNI 临界区与同步写日志仍可能引发新的 TTSP 尖刺",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜观测补盲",
+      "title": "部署 SafepointTimeout 与 TTSP 指标",
+      "problem": "Prometheus 默认仅采集 JMX GC 耗时，对长达数秒的 Reaching safepoint 停顿完全失明",
+      "breakthrough": "上线 -Xlog:safepoint=info、SafepointTimeoutDelay=500 与日志导出器，TTSP 超 50ms 即告警",
+      "new_pain": "高负载同步刷写统一日志到慢盘本身也可能反过来卡住安全点清理阶段",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜架构隔离",
+      "title": "离在线分进程加 JDK 17+ 异步日志",
+      "problem": "重计算矩阵批量任务与毫秒级定价 RPC 共享同一 JVM 堆，共享全局安全点爆炸半径",
+      "breakthrough": "拆离批处理进独立 JVM/Worker，升级 JDK 17+ 启用 -Xlog:async 并开启 CI 参数红线扫描",
+      "new_pain": "拆分后需维护跨进程模型权重分发与批处理队列背压控制",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "采样铁律",
+      "text": "定位 TTSP 必须用 async-profiler 或 perf，不能只看自带安全点偏差的 jstack",
+      "tone": "amber"
+    },
+    {
+      "title": "参数红线",
+      "text": "发布流水线严禁放行 -XX:-UseCountedLoopSafepoints 与过大 LoopStripMiningIter",
+      "tone": "teal"
+    }
+  ],
+  "note": "长循环、JNI GetPrimitiveArrayCritical 与 MappedByteBuffer 缺页是生产环境最常见的三类 TTSP 杀手。"
+}

@@ -1,0 +1,95 @@
+{
+  "type": "state_machine",
+  "title": "sync.Mutex 正常态与饥饿态状态机：跨过 1ms 后的吞吐断崖陷阱",
+  "subtitle": "Go sync/mutex.go 用 1ms 饥饿阈值保尾部公平，却在高并发热点锁下锁死为严格 FIFO 串行",
+  "badge": "锁状态机",
+  "width": 1140,
+  "row_height": 170,
+  "states": [
+    {
+      "id": "unlocked",
+      "label": "UNLOCKED 空闲态",
+      "sub": "state=0，快速路径 CAS 直接拿锁",
+      "row": 0,
+      "col": 0,
+      "tone": "green",
+      "icon": "bolt"
+    },
+    {
+      "id": "normal",
+      "label": "NORMAL 正常态",
+      "sub": "新来 G 允许自旋抢锁，高吞吐但可能饿死队首",
+      "row": 0,
+      "col": 1,
+      "tone": "blue",
+      "icon": "server"
+    },
+    {
+      "id": "threshold",
+      "label": "WAIT > 1ms 触发点",
+      "sub": "GC 扫栈/协助标记拉长持锁与调度唤醒",
+      "row": 1,
+      "col": 1,
+      "tone": "amber",
+      "icon": "clock"
+    },
+    {
+      "id": "starving",
+      "label": "STARVING 饥饿态",
+      "sub": "禁止自旋抢占，Unlock 严格 FIFO 移交队首",
+      "row": 1,
+      "col": 0,
+      "tone": "red",
+      "icon": "crash"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "unlocked",
+      "to": "normal",
+      "label": "多核并发争用",
+      "tone": "blue",
+      "curve": 40
+    },
+    {
+      "from": "normal",
+      "to": "unlocked",
+      "label": "无等待者释放",
+      "tone": "green",
+      "curve": 40
+    },
+    {
+      "from": "normal",
+      "to": "threshold",
+      "label": "任一等待者 > 1ms",
+      "tone": "amber"
+    },
+    {
+      "from": "threshold",
+      "to": "starving",
+      "label": "置位 mutexStarving",
+      "tone": "red",
+      "curve": 40
+    },
+    {
+      "from": "starving",
+      "to": "starving",
+      "label": "队列积压 3,812 G 持续 > 1ms",
+      "tone": "red",
+      "dashed": true
+    },
+    {
+      "from": "starving",
+      "to": "normal",
+      "label": "仅当末位等待或耗时 < 1ms 退出",
+      "tone": "green",
+      "curve": -95
+    }
+  ],
+  "guards": [
+    "不变量 1：starvationThresholdNs = 1e6（1ms）；正常态下热核自旋吞吐高，饥饿态为防饿死牺牲吞吐换公平",
+    "不变量 2：饥饿态 Unlock 直接将锁所有权交予队首并唤醒（handoff=true），新请求必须排到队尾休眠",
+    "不变量 3：高 QPS 下队列深度达数千时，每跳调度唤醒耗时远超 1ms，锁将长期陷在饥饿态无法自愈"
+  ],
+  "note": "对应 Go 标准库 src/sync/mutex.go 中 lockSlow / unlockSlow 与 src/sync/rwmutex.go 读写锁底层互斥路径。"
+}

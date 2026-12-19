@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：大内存节点脏页写回四阶治理路径",
+  "subtitle": "先保 /proc 证据再在线切换绝对字节阈值，随后用写路径控制与 cgroup v2 隔离彻底消除写回尖刺",
+  "badge": "处置路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜保全止血",
+      "title": "固化 /proc 快照并准备平滑泄洪",
+      "problem": "直接重启或 kill -9（对 D 状态无效）会抹除 Dirty 峰值与内核栈铁证，还可能延长恢复",
+      "breakthrough": "30 秒落盘 meminfo、stack、vmstat 与 smart-log，入口限流降低新脏页注入速率",
+      "new_pain": "此时内存仍积压 51.54 GiB 脏页，若一步把 dirty_bytes 骤降至 1 GB 会瞬间加剧阻塞",
+      "tone": "red"
+    },
+    {
+      "era": "1–10 分钟｜阶梯调参",
+      "title": "在线分步切换 vm.dirty_*_bytes 绝对值",
+      "problem": "大内存节点沿用 10%/20% 百分比阈值，导致 25.6 / 51.2 GiB 巨型脏页水库周期性泄洪",
+      "breakthrough": "先设 dirty_background_bytes=256MB 促排，待 Dirty 降回 1 GiB 下再锁定 dirty_bytes=1GB",
+      "new_pain": "sysctl 属于整机全局阈值，多服务混部节点仍存在互相挤占 Page Cache 写回带宽的隐患",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜写路径收敛",
+      "title": "按场景引入 sync_file_range 或 O_DIRECT",
+      "problem": "高速日志与顺序落盘流依赖默认 buffered I/O，写回时机完全失控且污染热读缓存",
+      "breakthrough": "顺序流每写 64–128 MB 异步触发 sync_file_range，自研存储引擎对 WAL/数据页走 O_DIRECT",
+      "new_pain": "O_DIRECT 绕过内核缓存与预读，要求应用自管对齐缓冲池，改造成本高于内核参数治理",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜隔离与预警",
+      "title": "cgroup v2 写回隔离叠加快照级 PSI 告警",
+      "problem": "分钟级 iostat 均值对 8 秒脉冲失明，单租户写爆脏页仍可能连坐同机延迟敏感业务",
+      "breakthrough": "启用 cgroup v2 io.max 与 memory.high 隔离回写带宽，接入 Dirty 绝对量与 PSI io some 告警",
+      "new_pain": "需按 NVMe 盘型与主机规格维护统一基线模板，并将 sysctl 持久化入 /etc/sysctl.d/",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "在线降阈值禁忌",
+      "text": "Dirty 高企时先降 background_bytes 泄洪，切忌一步把 dirty_bytes 压到 1 GB 造成二次冻结",
+      "tone": "amber"
+    },
+    {
+      "title": "前置告警红线",
+      "text": "Dirty 绝对值 > 1.5 GiB 或 PSI io some avg10 > 10% 应早于业务超时触发 P2 预警",
+      "tone": "teal"
+    }
+  ],
+  "note": "所有 64 GiB 及以上大内存生产主机均应在装机基线中强制使用 vm.dirty_*_bytes 替代百分比参数。"
+}

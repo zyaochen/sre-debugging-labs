@@ -1,0 +1,135 @@
+{
+  "type": "quorum_ring",
+  "mode": "gossip",
+  "title": "IEEE-754 感染扩散拓扑：1 张故障卡如何在 1 次 AllReduce 污染 512 卡",
+  "subtitle": "Rank 317 注入 Inf/NaN 后，经 Reduce-Scatter 与 AllGather 两个半环阶段单步写坏全部节点参数",
+  "badge": "传染拓扑",
+  "width": 1200,
+  "body_height": 520,
+  "nodes": [
+    {
+      "id": "r317",
+      "label": "Rank 317",
+      "tag": "gpu-040 · Xid 48",
+      "x": 0.15,
+      "y": 0.20,
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "nvlink",
+      "label": "同机 7 卡",
+      "tag": "NVLink 邻接",
+      "x": 0.50,
+      "y": 0.20,
+      "tone": "amber",
+      "icon": "bolt"
+    },
+    {
+      "id": "rs",
+      "label": "Reduce-Scatter",
+      "tag": "NaN + x = NaN",
+      "x": 0.15,
+      "y": 0.80,
+      "tone": "purple",
+      "icon": "server"
+    },
+    {
+      "id": "ag",
+      "label": "AllGather 广播",
+      "tag": "64 节点复制",
+      "x": 0.50,
+      "y": 0.80,
+      "tone": "red",
+      "icon": "bolt"
+    },
+    {
+      "id": "peers",
+      "label": "其余 63 节点",
+      "tag": "504 卡收脏梯度",
+      "x": 0.86,
+      "y": 0.20,
+      "tone": "blue",
+      "icon": "server"
+    },
+    {
+      "id": "adam",
+      "label": "Adam 权重态",
+      "tag": "512 卡全污染",
+      "x": 0.86,
+      "y": 0.80,
+      "tone": "red",
+      "icon": "crash"
+    }
+  ],
+  "groups": [
+    {
+      "label": "单步 2(N-1)/N 集合通信传染链",
+      "members": ["r317", "rs", "ag"],
+      "tone": "purple"
+    }
+  ],
+  "edges": [
+    {
+      "from": "r317",
+      "to": "nvlink",
+      "label": "max_abs=inf",
+      "tone": "red",
+      "curve": -22
+    },
+    {
+      "from": "r317",
+      "to": "rs",
+      "label": "注入脏切片",
+      "tone": "red",
+      "curve": 20
+    },
+    {
+      "from": "nvlink",
+      "to": "peers",
+      "label": "Ring/Tree 转发",
+      "tone": "amber",
+      "curve": -22
+    },
+    {
+      "from": "rs",
+      "to": "ag",
+      "label": "Inf - Inf = NaN",
+      "tone": "purple",
+      "curve": 18
+    },
+    {
+      "from": "ag",
+      "to": "peers",
+      "label": "511 卡全中招",
+      "tone": "red",
+      "dashed": true,
+      "curve": -16
+    },
+    {
+      "from": "peers",
+      "to": "adam",
+      "label": "直接 step() 固化",
+      "tone": "red",
+      "curve": 20
+    }
+  ],
+  "side_notes": [
+    {
+      "title": "IEEE-754 吸收律",
+      "text": "任意有限数与 NaN 相加仍为 NaN，+Inf 与 -Inf 相加即生 NaN，规约无法稀释",
+      "tone": "red"
+    },
+    {
+      "title": "单步全域传播",
+      "text": "Ring 与 Tree AllReduce 均为精确全局同步，1 个坏元素即可在 1 step 内击穿 512 卡",
+      "tone": "purple"
+    },
+    {
+      "title": "优化器二次固化",
+      "text": "若未在 optimizer.step() 前拦截，NaN 写进 Adam m/v 状态后即便踢掉坏卡也无法自愈",
+      "tone": "amber"
+    }
+  ],
+  "note": "同步数据并行天然放大单卡位翻转；只有把有限性检查前置到 AllReduce 之前，才能在传染前抓出源头 Rank。"
+}

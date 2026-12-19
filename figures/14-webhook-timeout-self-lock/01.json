@@ -1,0 +1,132 @@
+{
+  "type": "spacetime",
+  "title": "排空维护节点后 Webhook 自锁时序：ReplicaSet 创建请求在准入层死循环超时",
+  "subtitle": "sidecar-injector 全部 2 副本被同时驱逐后，其自身重建请求反被 failurePolicy=Fail 拦截 10 秒",
+  "badge": "死锁时序",
+  "width": 1140,
+  "lane_height": 102,
+  "nodes": [
+    {
+      "id": "rs",
+      "label": "ReplicaSet 控制器",
+      "role": "sidecar-injector / pay-api",
+      "tone": "blue",
+      "icon": "bolt"
+    },
+    {
+      "id": "apiserver",
+      "label": "kube-apiserver",
+      "role": "Mutating 准入链",
+      "tone": "amber",
+      "icon": "server"
+    },
+    {
+      "id": "svc",
+      "label": "sidecar-injector",
+      "role": "Endpoints: <none>",
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "sched",
+      "label": "etcd 与调度器",
+      "role": "1/1 Running (空闲)",
+      "tone": "green",
+      "icon": "crown"
+    }
+  ],
+  "messages": [
+    {
+      "from": "rs",
+      "to": "apiserver",
+      "t1": 1.2,
+      "t2": 2.0,
+      "label": "POST /pods (重建 injector)",
+      "tone": "blue"
+    },
+    {
+      "from": "apiserver",
+      "to": "svc",
+      "t1": 2.2,
+      "t2": 3.8,
+      "label": "HTTPS /mutate (无存活后端)",
+      "tone": "red",
+      "lost": true
+    },
+    {
+      "from": "apiserver",
+      "to": "rs",
+      "t1": 6.4,
+      "t2": 7.2,
+      "label": "500 超时拒绝 (Fail 策略)",
+      "tone": "red",
+      "dashed": true
+    },
+    {
+      "from": "rs",
+      "to": "apiserver",
+      "t1": 8.0,
+      "t2": 8.8,
+      "label": "指数退避重试 + 业务 Pod 涌入",
+      "tone": "amber"
+    },
+    {
+      "from": "apiserver",
+      "to": "sched",
+      "t1": 9.1,
+      "t2": 9.8,
+      "label": "Pod 写入从未到达 etcd",
+      "tone": "slate",
+      "lost": true
+    }
+  ],
+  "events": [
+    {
+      "node": "svc",
+      "t": 0.6,
+      "label": "t=6min 排空节点致 Endpoints 归零",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "apiserver",
+      "t": 2.2,
+      "t2": 6.3,
+      "label": "Webhook 等待 10s (context deadline exceeded)",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "rs",
+      "t": 7.3,
+      "label": "记录 FailedCreate 事件",
+      "tone": "amber",
+      "kind": "dot"
+    },
+    {
+      "node": "sched",
+      "t": 5.0,
+      "label": "待调度队列为空 (从未收到新 Pod)",
+      "tone": "green",
+      "kind": "commit"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "apiserver",
+      "t": 4.2,
+      "side": "top",
+      "tone": "red",
+      "text": "namespaceSelector={} 拦截全部命名空间，包括 security-sys 与 kube-system"
+    },
+    {
+      "node": "sched",
+      "t": 5.0,
+      "side": "bottom",
+      "tone": "green",
+      "text": "准入在持久化之前执行：Pod 压根没落盘，kube-scheduler 完全无事可做"
+    }
+  ],
+  "note": "MutatingAdmissionWebhook 位于 API 请求管线的前半段，失败即在写 etcd 之前中止，形成无法自愈的鸡生蛋死锁。"
+}

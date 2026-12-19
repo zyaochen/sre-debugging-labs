@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：vLLM KV Cache 与 Prefix 复用四阶治理路径",
+  "subtitle": "先保现场再限流泄压，随后修复 Prompt 头部动态变量并构建 Prefix 亲和与 PD 分离防线",
+  "badge": "处置路径",
+  "width": 1160,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜保全止血",
+      "title": "固化 /metrics 与 Prompt 样本，入口限流",
+      "problem": "盲目重启 vLLM 既清空抢占计数器，又触发数分钟权重加载与 CUDA Graph 重编译雪崩",
+      "breakthrough": "30 秒落盘 /metrics、引擎日志与头部 Prompt 抽样，网关限流将单实例压回 22–24 QPS",
+      "new_pain": "限流牺牲部分吞吐，若不根除 Prefix 失效，恢复满载后立刻重演 99.4% 撞墙",
+      "tone": "red"
+    },
+    {
+      "era": "1–15 分钟｜斩断失配",
+      "title": "剥离 Prompt 首部时间戳并收敛并发上限",
+      "problem": "System Prompt Byte 0 逐秒时间戳导致 APC 命中率跌至 11.4%，有效 KV 膨胀 2.6 倍",
+      "breakthrough": "网关/SDK 将动态时间移至 User 尾段或改按小时截断，临时调低 max_num_seqs 停掉重算",
+      "new_pain": "上游多业务线若无模板规范检查，后续发版仍可能误把 trace_id 塞进系统提示词头部",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜调度隔离",
+      "title": "开启 Chunked Prefill 与 Prefix 亲和路由",
+      "problem": "轮询负载均衡把相同系统提示词打散到多实例，且长 Prefill 整块阻塞正在 Decode 的批次",
+      "breakthrough": "启用 enable_chunked_prefill 切分大 Prefill，接入 KV-Cache 感知路由按前缀哈希粘滞调度",
+      "new_pain": "单实例内 Prefill 计算密集型与 Decode 访存密集型负载仍共享同一组 GPU 算力与显存",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜体系防御",
+      "title": "PD 分离部署与三级 KV 前置告警闭环",
+      "problem": "只盯 nvidia-smi 显存和 TTFT 均值，等于在重算悬崖形成之后才被动感知事故",
+      "breakthrough": "大规模集群引入 Prefill-Decode 分离架构，接入 KV > 85%、Preemption > 0、Hit Rate 突降告警",
+      "new_pain": "PD 分离需高带宽 KV 传输网络（RDMA/NVLink）及动态扩缩容配比策略支撑",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "取证红线",
+      "text": "严禁先重启 vLLM：权重加载与 Graph 编译耗时数分钟且清空 num_preemptions_total",
+      "tone": "amber"
+    },
+    {
+      "title": "前置告警",
+      "text": "gpu_cache_usage_perc > 0.85 或 num_preemptions_total 速率 > 0 必须早于 TTFT 触发",
+      "tone": "teal"
+    }
+  ],
+  "note": "长效改造需将 Prompt 静态前缀规范纳入 CI 自动化校验，杜绝任意动态字段出现在 System Prompt 前部。"
+}

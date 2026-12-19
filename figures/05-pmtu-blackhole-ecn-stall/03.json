@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "小包全绿与大包全挂的五维取证对照：为何健康检查和 RTT 集体失明",
+  "subtitle": "常规探活与平均 RTT 只覆盖百字节小包，唯有 DF 位二分探测与内核套接字视图能暴露 1420B 断崖",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测信号",
+  "name_col_width": 178,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判陷阱",
+    "真实协议与内核语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.1, 1.15, 1.55, 0.8],
+  "rows": [
+    {
+      "name": "/healthz 探活",
+      "subtitle": "64B 载荷 + TCP 握手",
+      "badge": "失明",
+      "tone": "slate",
+      "cells": [
+        "成功率 100%，RTT 1.9ms",
+        "网络全绿，故障在应用层",
+        "报文总长远小于 1420B，永不触碰隧道 MTU 上限",
+        "低（盲区）"
+      ]
+    },
+    {
+      "name": "DF 位二分 ping",
+      "subtitle": "ping -M do -s <N>",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "1392B 100% 通，1420B 100% 丢",
+        "未加 -M do 会自动分片掩盖",
+        "1392+28=1420B 精准钉死路径最大无分片载荷",
+        "极高（直指）"
+      ]
+    },
+    {
+      "name": "ss -tin 套接字",
+      "subtitle": "Send-Q / mss / pmtu",
+      "badge": "铁证",
+      "tone": "purple",
+      "cells": [
+        "Send-Q 48,120B，mss:1448，retrans 5/5",
+        "误以为对端处理慢拖垮连接",
+        "发送端坚持按 pmtu:1500 重传大段，rto 退避至 6400ms",
+        "极高（定量）"
+      ]
+    },
+    {
+      "name": "nstat 内核计数",
+      "subtitle": "ICMP 与 MTUP 统计",
+      "badge": "锁凶",
+      "tone": "amber",
+      "cells": [
+        "IcmpMsgInType3=0，MTUPFail=0",
+        "计数为零易被当成无异常",
+        "网关发出的 ICMP 3/4 被防火墙吞噬，且探测未开",
+        "高（证黑洞）"
+      ]
+    },
+    {
+      "name": "隧道封装开销",
+      "subtitle": "WireGuard / VXLAN",
+      "badge": "根因",
+      "tone": "green",
+      "cells": [
+        "物理 1500B 扣 80B 剩 1420B",
+        "主机网卡仍配 MTU 1500B",
+        "外层头挤压内层有效载荷，触发网关丢包并回送 ICMP",
+        "高（机理）"
+      ]
+    }
+  ],
+  "note": "所有数值严格对齐 tools/forensics.py pmtu_blackhole --seed 42 输出及 P1 告警快照。"
+}

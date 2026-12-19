@@ -1,0 +1,95 @@
+{
+  "type": "state_machine",
+  "title": "apiserver 全量 LIST 放大与 APF 座位争抢状态机：从排队到 OOM 雪崩",
+  "subtitle": "单个低优先级 ServiceAccount 通过大对象无缓存 LIST 把队列拥塞转化为全局进程崩溃",
+  "badge": "控制面状态机",
+  "width": 1140,
+  "row_height": 175,
+  "states": [
+    {
+      "id": "apf_queue",
+      "label": "APF 队列排队",
+      "sub": "workload-low 积压 480，拒绝 2914",
+      "row": 0,
+      "col": 0,
+      "tone": "blue",
+      "icon": "clock"
+    },
+    {
+      "id": "etcd_read",
+      "label": "绕过缓存直读 etcd",
+      "sub": "RV 为空且 limit=0，全量拉 14,200 Pod",
+      "row": 0,
+      "col": 1,
+      "tone": "amber",
+      "icon": "server"
+    },
+    {
+      "id": "heap_amp",
+      "label": "Go 堆序列化放大",
+      "sub": "256.5 MiB × 11.5/s × 2.4 = 6.91 GiB/s",
+      "row": 1,
+      "col": 1,
+      "tone": "red",
+      "icon": "bolt"
+    },
+    {
+      "id": "oom_loop",
+      "label": "OOMKilled 重启循环",
+      "sub": "RSS 撞穿 64 GiB，全集群 Watch 重连",
+      "row": 1,
+      "col": 0,
+      "tone": "purple",
+      "icon": "crash"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "apf_queue",
+      "to": "etcd_read",
+      "label": "拿到高额 LIST Seat",
+      "tone": "blue",
+      "curve": 40
+    },
+    {
+      "from": "etcd_read",
+      "to": "apf_queue",
+      "label": "同 SA 轮询再入队",
+      "tone": "amber",
+      "dashed": true,
+      "curve": 40
+    },
+    {
+      "from": "etcd_read",
+      "to": "heap_amp",
+      "label": "全量解码与 JSON 编码",
+      "tone": "red"
+    },
+    {
+      "from": "heap_amp",
+      "to": "oom_loop",
+      "label": "GC 追不上分配，RSS>64GiB",
+      "tone": "red",
+      "curve": 40
+    },
+    {
+      "from": "oom_loop",
+      "to": "apf_queue",
+      "label": "重启后全量 Relist 风暴",
+      "tone": "purple",
+      "curve": 40
+    },
+    {
+      "from": "apf_queue",
+      "to": "apf_queue",
+      "label": "等待超 15s 报 429/504",
+      "tone": "slate"
+    }
+  ],
+  "guards": [
+    "不变量 1：LIST 未传 resourceVersion=0 时默认要求强一致读，绕过 Watch Cache 直接穿透至 etcd",
+    "不变量 2：APF 按预计返回对象数对 LIST 扣减多倍 Seat，但无法阻止同进程堆内存被并发大载荷打爆",
+    "不变量 3：单次 OOMKilled 会切断所有健康控制器的 Watch 长连接，瞬间把局部拥塞放大为全集群瘫痪"
+  ],
+  "note": "对应 kube-apiserver staging/src/k8s.io/apiserver/pkg/util/flowcontrol 与 storage/cacher 关键路径。"
+}

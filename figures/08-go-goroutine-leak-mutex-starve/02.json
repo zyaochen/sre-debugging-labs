@@ -1,0 +1,130 @@
+{
+  "type": "spacetime",
+  "title": "18.5 万泄漏栈拖慢并发标记扫描，将全局锁推入 1ms 饥饿串行",
+  "subtitle": "无缓冲 channel 写泄漏让 GC 根集合膨胀 77 倍，Mark Assist 拖长持锁并引爆 FIFO 排队",
+  "badge": "因果时序",
+  "width": 1140,
+  "lane_height": 102,
+  "nodes": [
+    {
+      "id": "watcher",
+      "label": "Watcher.subscribe",
+      "role": "179,410 泄漏 G",
+      "tone": "amber",
+      "icon": "zzz"
+    },
+    {
+      "id": "gc",
+      "label": "Go 并发 GC",
+      "role": "scanstack / Assist",
+      "tone": "purple",
+      "icon": "clock"
+    },
+    {
+      "id": "registry",
+      "label": "Registry.Lookup",
+      "role": "全局 RWMutex/Mutex",
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "req",
+      "label": "在线路由请求",
+      "role": "3,812 等 lockSlow",
+      "tone": "blue",
+      "icon": "bolt"
+    }
+  ],
+  "messages": [
+    {
+      "from": "watcher",
+      "to": "gc",
+      "t1": 0.6,
+      "t2": 1.6,
+      "label": "18.5 万存活栈进入 GC 根集",
+      "tone": "amber"
+    },
+    {
+      "from": "gc",
+      "to": "registry",
+      "t1": 2.0,
+      "t2": 3.0,
+      "label": "持锁 G 被迫 Mark Assist",
+      "tone": "purple"
+    },
+    {
+      "from": "req",
+      "to": "registry",
+      "t1": 3.4,
+      "t2": 4.3,
+      "label": "并发调用 Lookup 抢锁",
+      "tone": "blue"
+    },
+    {
+      "from": "registry",
+      "to": "req",
+      "t1": 6.4,
+      "t2": 7.3,
+      "label": "Unlock 严格 FIFO 逐个移交",
+      "tone": "red",
+      "dashed": true
+    },
+    {
+      "from": "req",
+      "to": "req",
+      "t1": 8.4,
+      "t2": 9.6,
+      "label": "runqueue=942 排队至 1.42s",
+      "tone": "red"
+    }
+  ],
+  "events": [
+    {
+      "node": "watcher",
+      "t": 0.4,
+      "label": "忽略 ctx.Done() 永久 gopark",
+      "tone": "amber",
+      "kind": "dot"
+    },
+    {
+      "node": "gc",
+      "t": 2.0,
+      "t2": 5.4,
+      "label": "扫描 18.5 万栈帧并分摊标记债",
+      "tone": "purple",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "registry",
+      "t": 5.6,
+      "label": "等待跨过 1ms 切入饥饿态",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "req",
+      "t": 8.0,
+      "label": "mutex_wait_p99 达 818.0ms",
+      "tone": "red",
+      "kind": "crash"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "watcher",
+      "t": 5.2,
+      "side": "top",
+      "tone": "amber",
+      "text": "休眠在 chan send 的 G 不占 CPU，但每轮 GC 仍须全量扫栈"
+    },
+    {
+      "node": "req",
+      "t": 5.2,
+      "side": "bottom",
+      "tone": "red",
+      "text": "一旦进入饥饿模式，新来请求禁止自旋直接排尾，16 核退化为单核串行"
+    }
+  ],
+  "note": "对应 tools/forensics.py go_mutex_starve --seed 42 采样：179,410 泄漏 G + 3,812 阻塞在 lockSlow + runqueue=942。"
+}

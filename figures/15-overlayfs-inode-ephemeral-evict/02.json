@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪假线索并锁定 ext4 inode 耗尽",
+  "subtitle": "每次终端采样证伪单一互斥假说，把模糊的 ENOSPC 驱逐逐层收束到容器读写层",
+  "badge": "假设树",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "DiskPressure 驱逐 27 Pod 且报 ENOSPC",
+      "detail": "df -h 仅 38.4%，先区分拉取、块空间与元数据",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "镜像仓库拉取是否返回异常或限流？",
+      "detail": "curl -I registry/v2/ 与 containerd 日志",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：镜像仓库故障",
+      "detail": "仓库 HTTP 200，失败在本地解压写盘",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "大日志文件是否占满 500G 块空间？",
+      "detail": "df -h 与 du -xhd2 /var/lib/containerd",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：大日志打满磁盘",
+      "detail": "剩余 308G（61.6%），无百 GB 级大文件",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "是否触发 XFS Project Quota 配额上限？",
+      "detail": "mount | grep containerd && df -T",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：目录级配额拦截",
+      "detail": "分区为 ext4 无 prjquota，属全局表耗尽",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：ext4 inode 耗尽叠句柄滞留",
+      "detail": "361.2 万小文件占 86.1%，1842 句柄钉死",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "HTTP 200 正常",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "故障在节点本地",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "块余量 308G",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "查文件系统元数据",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "确认 ext4 分区",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "df -i 与 find 实证",
+      "tone": "red"
+    }
+  ],
+  "note": "未查 df -i 前盲目扩容云盘块容量或清理镜像层，往往因 inode 表固定或源头未止而立刻复发。"
+}

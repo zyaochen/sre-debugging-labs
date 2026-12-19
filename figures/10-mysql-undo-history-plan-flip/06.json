@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：InnoDB 长事务与计划翻车四阶治理路径",
+  "subtitle": "先固化引擎与算子现场再 KILL 长事务，再以 BI 物理隔离、隔离级别降级与优化器护栏根治",
+  "badge": "处置路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜保全止血",
+      "title": "固化引擎快照后精准 KILL 481920",
+      "problem": "直接重启实例或贸然 KILL 会丢失 innodb_trx、EXPLAIN ANALYZE 与 History List 铁证",
+      "breakthrough": "30 秒抓取 INNODB STATUS、innodb_trx 与执行计划，随后 KILL 空闲只读线程释放 ReadView",
+      "new_pain": "ReadView 释放后 420 万 Undo 仍需数分钟 Purge，期间统计信息未必立刻自行恢复",
+      "tone": "red"
+    },
+    {
+      "era": "1–5 分钟｜计划纠偏",
+      "title": "ANALYZE TABLE 与应急 Hint 拉回索引",
+      "problem": "Purge 刚开始推进时，持久化统计页仍残留漂移基数，核心分页 SQL 可能继续误选 idx_created_at",
+      "breakthrough": "待 Purge 提速后执行 ANALYZE TABLE 或短时用 FORCE INDEX / 语句级 Hint 恢复 idx_user_created",
+      "new_pain": "FORCE INDEX 写死在业务代码中会失去演进弹性，只能作为过渡止血而非长期方案",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜隔离查杀",
+      "title": "BI 迁专用只读从库并配空闲查杀",
+      "problem": "分析查询与在线 OLTP 共享主库，且 BI 客户端开启事务未及时 COMMIT 极易复发",
+      "breakthrough": "强制 BI 路由至独立分析从库，配置 max_execution_time 与 pt-kill / 空闲事务超时强杀",
+      "new_pain": "在线业务自身若存在跨 RPC 慢事务，在 REPEATABLE READ 下依然可能拉高 History List",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜引擎与统计防线",
+      "title": "降级 RC、调优采样页并关排序索引偏好",
+      "problem": "RR 事务级 ReadView 存活时间过长，且 MySQL 优化器对 ORDER BY LIMIT 存在均匀分布错觉",
+      "breakthrough": "OLTP 改为 READ COMMITTED、调大 sample_pages、设 prefer_ordering_index=off 并配 HLL 告警",
+      "new_pain": "切 RC 需同步确保 binlog_format=ROW，并复核极少数依赖间隙锁的业务语义",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "取证红线",
+      "text": "严禁未查 innodb_trx 直接重启主库：重启既清空现场也需漫长崩溃恢复",
+      "tone": "amber"
+    },
+    {
+      "title": "前置告警",
+      "text": "History List > 10 万或活跃事务 > 60 秒即触发 P2，早于执行计划翻车拦截",
+      "tone": "teal"
+    }
+  ],
+  "note": "MySQL 8.0.21+ 提供 optimizer_switch='prefer_ordering_index=off'，可从根源消除 ORDER BY LIMIT 误选时间索引陷阱。"
+}

@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：两步证伪假线索并锁定 CFS 节流",
+  "subtitle": "每次终端采样只验证单一互斥假说，把模糊慢请求逐层压缩到内核调度队列",
+  "badge": "假设树",
+  "width": 1140,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "P99 飙升 10.4 倍但宿主机 CPU 仅 35%",
+      "detail": "先切分耗时落点：外部 RPC 还是进程自身",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "下游支付/库存 RPC P99 是否升高？",
+      "detail": "curl localhost:9090/downstream_p99",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：下游慢依赖",
+      "detail": "实测 8.4ms 健康，耗时缺口全在自身",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "JVM 是否发生 Full GC 或长停顿？",
+      "detail": "jstat -gcutil <pid> 1000 1",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：JVM GC 停顿",
+      "detail": "FGC=0，平均单次 YGC 仅 12.7ms",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "宿主机算力或硬中断是否打满？",
+      "detail": "mpstat -P ALL 1 1 && /proc/loadavg",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：整机 CPU 饱和",
+      "detail": "64 核负载 11.24，idle 高达 65.02%",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：cgroups v2 CPU 带宽节流",
+      "detail": "nr_throttled 61.7%，PSI avg10=44.0%",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "8.4ms 正常",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "耗时在进程内",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "无长 STW",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "转查 OS 调度",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "整机空闲",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "读 cpu.stat 与 PSI",
+      "tone": "red"
+    }
+  ],
+  "note": "切忌在未查 cpu.stat 前盲调 JVM 堆参数或扩容下游，那样只会浪费止血窗口。"
+}

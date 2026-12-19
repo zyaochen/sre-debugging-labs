@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="718" viewBox="0 0 1160 718" role="img" aria-label="六大故障域「绿灯大盘假象」与「内核/运行时真相计数器」对照矩阵" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, sans-serif">
+<defs>
+<pattern id="dotgrid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.0" fill="#E7E1D3"/></pattern>
+<clipPath id="hc1"><rect x="30.0" y="100.0" width="1100.0" height="36.0" rx="8.0"/></clipPath>
+</defs>
+<rect x="0" y="0" width="1160" height="718" rx="12" fill="#FCFBF7" stroke="#DFD8C8" stroke-width="1.5"/>
+<rect x="10" y="10" width="1140" height="698" rx="8" fill="url(#dotgrid)" opacity="0.7"/>
+<path d="M 31.0 34.4 Q 415.6 32.8, 800.2 33.8" fill="none" stroke="#FFE66D" stroke-width="13.7" stroke-linecap="round" opacity="0.52"/>
+<text x="34.0" y="38.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="700" fill="#2B2D42">六大故障域「绿灯大盘假象」与「内核/运行时真相计数器」对照矩阵</text>
+<rect x="1044.2" y="18.0" width="81.8" height="26.0" rx="13.0" fill="#EDE9FE" fill-opacity="0.9"/><path d="M 1051.3 18.1 Q 1084.7 17.5, 1120.0 17.5 Q 1126.7 18.0, 1125.5 24.9 Q 1125.0 29.9, 1126.3 37.6 Q 1126.3 43.4, 1120.0 44.5 Q 1084.3 43.0, 1050.2 44.3 Q 1043.7 44.3, 1044.3 37.3 Q 1045.2 32.2, 1043.6 24.4 Q 1043.9 18.3, 1050.1 18.5" fill="none" stroke="#6D28D9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 1050.6 17.9 Q 1086.7 18.5, 1120.1 17.8 Q 1125.9 17.6, 1125.2 24.0 Q 1125.5 31.4, 1126.2 36.6 Q 1126.6 44.9, 1118.8 44.5 Q 1085.7 43.7, 1050.8 43.2 Q 1044.1 44.0, 1044.5 38.2 Q 1044.1 31.8, 1044.7 25.4 Q 1044.8 17.4, 1049.9 18.2" fill="none" stroke="#6D28D9" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<text x="1085.1" y="35.5" text-anchor="middle" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="700" fill="#4C1D95">假象拆穿</text>
+<text x="34.0" y="62.0" font-size="13.5" fill="#5C6378">常规均值大盘天然抹平亚秒级阻塞与维度失配，必须直接读取底层单调计数器证伪假线索</text>
+<path d="M 34.1 81.6 C 394.4 83.4, 765.6 81.0, 1126.4 82.2" fill="none" stroke="#D4CBB8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<rect x="30.0" y="100.0" width="1100.0" height="36.0" rx="8.0" fill="#EDE9FE" fill-opacity="0.9"/><path d="M -6.4 136.0 L 25.0 100.0 M 3.6 136.0 L 34.4 100.0 M 13.1 136.0 L 42.5 100.0 M 21.2 136.0 L 53.0 100.0 M 30.4 136.0 L 62.2 100.0 M 39.3 136.0 L 71.7 100.0 M 48.2 136.0 L 79.4 100.0 M 56.4 136.0 L 88.5 100.0 M 66.0 136.0 L 95.9 100.0 M 73.6 136.0 L 105.1 100.0 M 82.3 136.0 L 114.2 100.0 M 91.8 136.0 L 124.0 100.0 M 102.9 136.0 L 132.3 100.0 M 111.3 136.0 L 140.7 100.0 M 120.0 136.0 L 150.6 100.0 M 129.4 136.0 L 160.1 100.0 M 138.0 136.0 L 168.2 100.0 M 146.2 136.0 L 178.3 100.0 M 156.3 136.0 L 187.0 100.0 M 165.1 136.0 L 194.8 100.0 M 173.0 136.0 L 204.6 100.0 M 181.9 136.0 L 213.0 100.0 M 191.9 136.0 L 222.2 100.0 M 200.5 136.0 L 230.2 100.0 M 210.3 136.0 L 239.9 100.0 M 217.8 136.0 L 249.8 100.0 M 228.6 136.0 L 258.1 100.0 M 237.6 136.0 L 267.6 100.0 M 247.5 136.0 L 277.2 100.0 M 256.0 136.0 L 286.2 100.0 M 265.3 136.0 L 294.5 100.0 M 273.2 136.0 L 303.4 100.0 M 281.9 136.0 L 313.9 100.0 M 291.2 136.0 L 321.9 100.0 M 300.6 136.0 L 332.0 100.0 M 310.2 136.0 L 339.4 100.0 M 319.3 136.0 L 348.7 100.0 M 329.2 136.0 L 358.2 100.0 M 336.9 136.0 L 368.1 100.0 M 346.2 136.0 L 377.7 100.0 M 356.2 136.0 L 385.1 100.0 M 364.8 136.0 L 395.7 100.0 M 374.1 136.0 L 405.9 100.0 M 382.5 136.0 L 414.5 100.0 M 392.7 136.0 L 422.4 100.0 M 401.9 136.0 L 430.7 100.0 M 410.4 136.0 L 441.0 100.0 M 420.9 136.0 L 449.9 100.0 M 428.5 136.0 L 460.1 100.0 M 437.7 136.0 L 468.8 100.0 M 445.7 136.0 L 477.2 100.0 M 455.2 136.0 L 485.2 100.0 M 465.3 136.0 L 494.6 100.0 M 474.0 136.0 L 504.6 100.0 M 482.3 136.0 L 514.2 100.0 M 491.3 136.0 L 523.5 100.0 M 501.8 136.0 L 531.7 100.0 M 511.0 136.0 L 541.0 100.0 M 519.2 136.0 L 551.2 100.0 M 528.5 136.0 L 559.8 100.0 M 537.8 136.0 L 569.8 100.0 M 547.6 136.0 L 577.0 100.0 M 556.5 136.0 L 585.5 100.0 M 564.5 136.0 L 594.3 100.0 M 573.9 136.0 L 603.6 100.0 M 582.4 136.0 L 612.0 100.0 M 590.8 136.0 L 620.8 100.0 M 600.1 136.0 L 629.5 100.0 M 609.0 136.0 L 639.6 100.0 M 618.8 136.0 L 649.2 100.0 M 626.9 136.0 L 657.7 100.0 M 635.2 136.0 L 666.6 100.0 M 643.6 136.0 L 675.5 100.0 M 653.4 136.0 L 684.0 100.0 M 661.7 136.0 L 692.9 100.0 M 670.2 136.0 L 700.9 100.0 M 679.7 136.0 L 709.0 100.0 M 689.4 136.0 L 718.4 100.0 M 697.5 136.0 L 728.8 100.0 M 705.9 136.0 L 737.9 100.0 M 715.7 136.0 L 745.7 100.0 M 724.8 136.0 L 754.0 100.0 M 732.8 136.0 L 764.2 100.0 M 741.8 136.0 L 772.7 100.0 M 749.7 136.0 L 781.9 100.0 M 759.4 136.0 L 789.8 100.0 M 767.3 136.0 L 798.5 100.0 M 775.7 136.0 L 806.6 100.0 M 785.2 136.0 L 814.5 100.0 M 793.0 136.0 L 824.8 100.0 M 804.0 136.0 L 833.3 100.0 M 813.2 136.0 L 843.4 100.0 M 822.0 136.0 L 853.8 100.0 M 830.5 136.0 L 862.2 100.0 M 840.2 136.0 L 872.1 100.0 M 849.3 136.0 L 880.7 100.0 M 858.0 136.0 L 888.6 100.0 M 867.7 136.0 L 897.7 100.0 M 876.4 136.0 L 908.1 100.0 M 886.4 136.0 L 916.7 100.0 M 895.9 136.0 L 926.3 100.0 M 904.6 136.0 L 936.0 100.0 M 912.9 136.0 L 945.3 100.0 M 921.7 136.0 L 953.5 100.0 M 930.4 136.0 L 962.3 100.0 M 939.3 136.0 L 971.5 100.0 M 950.2 136.0 L 979.7 100.0 M 959.0 136.0 L 988.8 100.0 M 966.8 136.0 L 997.4 100.0 M 975.7 136.0 L 1007.0 100.0 M 986.1 136.0 L 1015.9 100.0 M 995.1 136.0 L 1024.2 100.0 M 1002.5 136.0 L 1033.2 100.0 M 1012.4 136.0 L 1041.3 100.0 M 1021.0 136.0 L 1051.9 100.0 M 1030.4 136.0 L 1060.8 100.0 M 1038.8 136.0 L 1069.5 100.0 M 1046.9 136.0 L 1078.7 100.0 M 1056.9 136.0 L 1087.4 100.0 M 1065.3 136.0 L 1095.8 100.0 M 1075.6 136.0 L 1104.7 100.0 M 1083.1 136.0 L 1115.0 100.0 M 1093.5 136.0 L 1124.1 100.0 M 1102.3 136.0 L 1132.4 100.0 M 1110.8 136.0 L 1141.3 100.0 M 1119.9 136.0 L 1151.6 100.0 M 1129.4 136.0 L 1160.4 100.0 M 1138.7 136.0 L 1168.2 100.0 M 1147.0 136.0 L 1178.6 100.0 M 1155.3 136.0 L 1187.3 100.0 M 1165.7 136.0 L 1194.6 100.0" clip-path="url(#hc1)" fill="none" stroke="#2B2D42" stroke-width="1.2" stroke-linecap="round" opacity="0.22"/><path d="M 37.4 99.9 Q 581.2 99.3, 1121.9 100.7 Q 1130.2 100.2, 1130.5 107.7 Q 1129.9 119.0, 1130.6 127.6 Q 1130.6 135.4, 1122.4 135.9 Q 579.7 135.9, 38.5 136.1 Q 30.4 136.2, 30.6 127.4 Q 29.5 118.4, 29.8 107.4 Q 30.4 99.7, 38.1 99.9" fill="none" stroke="#2B2D42" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 38.6 100.5 Q 579.2 101.1, 1122.1 100.1 Q 1129.4 99.4, 1130.7 107.2 Q 1130.0 117.3, 1130.8 128.1 Q 1129.1 136.9, 1122.2 136.3 Q 581.6 135.3, 38.3 136.8 Q 30.1 136.7, 30.6 128.1 Q 31.6 117.5, 29.7 107.3 Q 30.9 100.2, 37.4 100.1" fill="none" stroke="#2B2D42" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<text x="42.0" y="123.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13.5" font-weight="700" fill="#2B2D42">故障域（篇号）</text>
+<path d="M 205.6 104.4 C 205.6 113.2, 206.6 122.8, 206.1 132.3" fill="none" stroke="#B4AEC8" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="216.0" y="123.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13" font-weight="700" fill="#2B2D42">第一屏「绿灯」假象</text>
+<path d="M 426.4 104.4 C 425.7 113.2, 425.4 122.8, 426.0 132.3" fill="none" stroke="#B4AEC8" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="436.0" y="123.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13" font-weight="700" fill="#2B2D42">最常诱导的错误动作</text>
+<path d="M 645.7 104.2 C 645.4 113.2, 646.7 122.8, 646.4 131.5" fill="none" stroke="#B4AEC8" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="656.0" y="123.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13" font-weight="700" fill="#2B2D42">一锤定音的底层真相计数器</text>
+<path d="M 909.7 104.4 C 909.6 113.2, 909.9 122.8, 909.7 132.5" fill="none" stroke="#B4AEC8" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="920.0" y="123.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13" font-weight="700" fill="#2B2D42">关键阈值与破案标志</text>
+<rect x="30.0" y="144.0" width="1100.0" height="78.0" rx="8.0" fill="#FFFFFF" fill-opacity="0.9"/><path d="M 38.4 143.5 Q 579.0 144.2, 1122.1 144.3 Q 1129.6 144.0, 1130.4 152.6 Q 1130.4 183.2, 1130.2 214.1 Q 1130.3 221.9, 1122.4 222.6 Q 580.0 222.8, 38.4 221.5 Q 29.8 222.2, 29.3 213.8 Q 29.1 182.2, 30.1 152.6 Q 29.5 144.2, 38.2 144.1" fill="none" stroke="#CFC7B6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 38.5 143.8 Q 580.1 145.4, 1122.3 144.9 Q 1130.3 143.7, 1130.9 152.9 Q 1129.2 182.9, 1129.1 213.7 Q 1129.6 222.3, 1122.9 222.1 Q 580.6 223.2, 37.5 221.3 Q 29.2 221.4, 29.9 214.1 Q 30.2 183.5, 29.2 151.2 Q 30.2 144.7, 38.9 144.2" fill="none" stroke="#CFC7B6" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<rect x="32.0" y="146.0" width="6" height="74.0" rx="3" fill="#2563EB" opacity="0.82"/>
+<text x="46.0" y="165.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13.5" font-weight="700" fill="#1E3A8A">Linux 内核</text>
+<text x="46.0" y="184.0" font-size="11" fill="#5C6378">DBG-01 ~ DBG-03</text>
+<rect x="46.0" y="189.0" width="103.6" height="18" rx="9" fill="#DBEAFE" stroke="#2563EB" stroke-width="1"/><text x="97.8" y="201.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1E3A8A">均值与视角盲区</text>
+<path d="M 205.7 149.6 C 206.6 171.8, 205.3 194.2, 205.6 216.4" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="216.0" y="165.0" font-size="12.2" fill="#2B2D42">宿主机 CPU 35%、NVMe</text>
+<text x="216.0" y="183.0" font-size="12.2" fill="#2B2D42">SMART 全绿、全机进程 RSS</text>
+<text x="216.0" y="201.0" font-size="12.2" fill="#2B2D42">仅占 28%</text>
+<path d="M 426.0 149.8 C 425.0 171.8, 426.0 194.2, 426.4 215.6" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="436.0" y="165.0" font-size="12.2" fill="#2B2D42">盲目扩应用副本、换坏盘或把高</text>
+<text x="436.0" y="183.0" font-size="12.2" fill="#2B2D42">oom_score 的 Java 进程当泄</text>
+<text x="436.0" y="201.0" font-size="12.2" fill="#2B2D42">漏源</text>
+<path d="M 646.5 150.0 C 645.0 171.8, 646.9 194.2, 646.3 215.9" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="656.0" y="165.0" font-size="12.2" fill="#2B2D42">cpu.stat/PSI、/proc/</text>
+<text x="656.0" y="183.0" font-size="12.2" fill="#2B2D42">meminfo(Dirty/Slab)、/proc/&lt;pid&gt;/</text>
+<text x="656.0" y="201.0" font-size="12.2" fill="#2B2D42">stack</text>
+<path d="M 909.9 150.2 C 910.1 171.8, 909.3 194.2, 909.8 215.5" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="920.0" y="165.0" font-size="12.2" fill="#2B2D42">nr_throttled&gt;50%、Dirty 撞</text>
+<text x="920.0" y="183.0" font-size="12.2" fill="#2B2D42">硬线、被钉死 Slab 吃掉超半数</text>
+<text x="920.0" y="201.0" font-size="12.2" fill="#2B2D42">内存</text>
+<rect x="30.0" y="230.0" width="1100.0" height="78.0" rx="8.0" fill="#FBF8F1" fill-opacity="0.9"/><path d="M 38.1 229.5 Q 580.7 230.4, 1121.4 230.2 Q 1129.9 229.7, 1130.4 237.7 Q 1130.0 269.2, 1130.2 299.8 Q 1129.7 308.3, 1122.6 307.7 Q 580.8 306.9, 38.4 308.0 Q 30.2 307.9, 29.9 300.6 Q 29.7 267.9, 30.4 237.5 Q 30.1 229.5, 38.3 229.4" fill="none" stroke="#CFC7B6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 37.2 230.7 Q 578.6 229.0, 1121.4 229.3 Q 1130.2 230.2, 1129.1 238.5 Q 1131.0 268.2, 1130.1 300.9 Q 1130.7 308.7, 1121.7 307.9 Q 580.8 308.7, 38.2 307.6 Q 29.3 308.6, 30.2 299.1 Q 30.7 267.8, 29.9 238.1 Q 29.8 230.4, 38.6 229.7" fill="none" stroke="#CFC7B6" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<rect x="32.0" y="232.0" width="6" height="74.0" rx="3" fill="#0F766E" opacity="0.82"/>
+<text x="46.0" y="251.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13.5" font-weight="700" fill="#134E4A">网络与边界</text>
+<text x="46.0" y="270.0" font-size="11" fill="#5C6378">DBG-04 ~ DBG-06</text>
+<rect x="46.0" y="275.0" width="103.6" height="18" rx="9" fill="#CCFBF1" stroke="#0F766E" stroke-width="1"/><text x="97.8" y="287.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#134E4A">包长与端口盲区</text>
+<path d="M 205.8 236.0 C 206.6 257.8, 205.7 280.2, 206.2 301.6" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="216.0" y="251.0" font-size="12.2" fill="#2B2D42">后端错误率 0%、/healthz 小包</text>
+<text x="216.0" y="269.0" font-size="12.2" fill="#2B2D42">100% 绿、CoreDNS CPU 仅</text>
+<text x="216.0" y="287.0" font-size="12.2" fill="#2B2D42">24%</text>
+<path d="M 426.3 235.5 C 426.3 257.8, 427.0 280.2, 426.5 301.8" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="436.0" y="251.0" font-size="12.2" fill="#2B2D42">反复查应用日志、怀疑专线拥塞</text>
+<text x="436.0" y="269.0" font-size="12.2" fill="#2B2D42">或盲目给 CoreDNS 翻倍扩容</text>
+<path d="M 646.2 236.1 C 645.4 257.8, 645.9 280.2, 645.7 302.0" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="656.0" y="251.0" font-size="12.2" fill="#2B2D42">conntrack -S、ping -M do -s、</text>
+<text x="656.0" y="269.0" font-size="12.2" fill="#2B2D42">nstat TcpExt、/etc/resolv.conf</text>
+<path d="M 910.1 236.1 C 909.0 257.8, 910.5 280.2, 910.2 302.0" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="920.0" y="251.0" font-size="12.2" fill="#2B2D42">insert_failed&gt;0、大包 0 通小</text>
+<text x="920.0" y="269.0" font-size="12.2" fill="#2B2D42">包全通、clash_resolve 与端口</text>
+<text x="920.0" y="287.0" font-size="12.2" fill="#2B2D42">耗尽</text>
+<rect x="30.0" y="316.0" width="1100.0" height="78.0" rx="8.0" fill="#FFFFFF" fill-opacity="0.9"/><path d="M 38.5 315.8 Q 581.2 316.3, 1122.5 315.9 Q 1130.0 316.0, 1129.9 324.0 Q 1129.6 354.5, 1129.9 385.4 Q 1130.6 394.7, 1121.6 394.6 Q 581.3 393.6, 38.5 393.5 Q 29.6 394.5, 30.6 386.4 Q 29.9 354.0, 30.4 324.3 Q 30.5 316.3, 38.3 316.4" fill="none" stroke="#CFC7B6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 37.7 315.3 Q 578.9 315.2, 1121.5 316.0 Q 1130.0 316.2, 1129.2 323.6 Q 1130.5 353.7, 1130.1 385.8 Q 1129.5 394.3, 1121.8 393.9 Q 578.7 395.1, 38.7 394.7 Q 30.2 394.5, 29.8 386.7 Q 30.7 355.9, 29.4 323.6 Q 29.3 316.8, 37.5 316.8" fill="none" stroke="#CFC7B6" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<rect x="32.0" y="318.0" width="6" height="74.0" rx="3" fill="#15803D" opacity="0.82"/>
+<text x="46.0" y="337.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13.5" font-weight="700" fill="#14532D">语言运行时</text>
+<text x="46.0" y="356.0" font-size="11" fill="#5C6378">DBG-07 ~ DBG-09</text>
+<rect x="46.0" y="361.0" width="103.6" height="18" rx="9" fill="#DCFCE7" stroke="#15803D" stroke-width="1"/><text x="97.8" y="373.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#14532D">口径与复用盲区</text>
+<path d="M 205.5 321.8 C 206.8 343.8, 206.5 366.2, 206.3 388.0" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="216.0" y="337.0" font-size="12.2" fill="#2B2D42">G1 GC 停顿仅 16ms、下游 RTT</text>
+<text x="216.0" y="355.0" font-size="12.2" fill="#2B2D42">稳在 6ms、下游错误率跌回</text>
+<text x="216.0" y="373.0" font-size="12.2" fill="#2B2D42">0.1%</text>
+<path d="M 426.1 322.4 C 425.6 343.8, 425.2 366.2, 425.5 387.9" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="436.0" y="337.0" font-size="12.2" fill="#2B2D42">调 GC 堆参数、拉下游群对峙或</text>
+<text x="436.0" y="355.0" font-size="12.2" fill="#2B2D42">重启已恢复的后端服务</text>
+<path d="M 645.6 322.3 C 646.9 343.8, 645.7 366.2, 645.9 388.0" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="656.0" y="337.0" font-size="12.2" fill="#2B2D42">Safepoint 日志 TTSP、pprof</text>
+<text x="656.0" y="355.0" font-size="12.2" fill="#2B2D42">goroutine/mutex、ss -tinp 与 H2 池</text>
+<path d="M 910.0 321.5 C 909.0 343.8, 910.5 366.2, 909.7 388.4" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="920.0" y="337.0" font-size="12.2" fill="#2B2D42">TTSP 占停顿 99%、Mutex 进</text>
+<text x="920.0" y="355.0" font-size="12.2" fill="#2B2D42">饥饿 FIFO、单 TCP 钉死 100</text>
+<text x="920.0" y="373.0" font-size="12.2" fill="#2B2D42">僵尸流</text>
+<rect x="30.0" y="402.0" width="1100.0" height="78.0" rx="8.0" fill="#FBF8F1" fill-opacity="0.9"/><path d="M 38.4 402.4 Q 580.9 401.4, 1122.7 401.5 Q 1130.5 402.1, 1129.4 410.3 Q 1129.8 442.2, 1130.2 472.2 Q 1130.2 479.5, 1121.7 480.1 Q 580.3 480.0, 37.7 479.6 Q 30.3 479.7, 29.6 472.4 Q 30.2 441.4, 29.6 409.5 Q 30.5 401.7, 37.3 402.4" fill="none" stroke="#CFC7B6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 38.0 401.6 Q 580.9 401.0, 1122.7 401.6 Q 1130.0 401.3, 1130.0 410.6 Q 1130.7 440.4, 1130.0 472.9 Q 1130.9 479.2, 1122.0 479.5 Q 580.3 478.6, 38.6 479.6 Q 30.8 479.4, 29.2 471.2 Q 29.3 440.2, 30.6 409.2 Q 29.2 401.1, 38.8 402.1" fill="none" stroke="#CFC7B6" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<rect x="32.0" y="404.0" width="6" height="74.0" rx="3" fill="#B45309" opacity="0.82"/>
+<text x="46.0" y="423.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13.5" font-weight="700" fill="#78350F">存储与数据面</text>
+<text x="46.0" y="442.0" font-size="11" fill="#5C6378">DBG-10 ~ DBG-12</text>
+<rect x="46.0" y="447.0" width="90.5" height="18" rx="9" fill="#FEF3C7" stroke="#B45309" stroke-width="1"/><text x="91.3" y="459.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#78350F">静态资源盲区</text>
+<path d="M 206.3 408.3 C 206.5 429.8, 206.1 452.2, 206.4 474.4" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="216.0" y="423.0" font-size="12.2" fill="#2B2D42">主从延迟 0 秒、交换机零丢包、</text>
+<text x="216.0" y="441.0" font-size="12.2" fill="#2B2D42">24 个消费者 Pod 零重启低 CPU</text>
+<path d="M 426.3 407.5 C 425.4 429.8, 425.2 452.2, 426.3 473.9" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="436.0" y="423.0" font-size="12.2" fill="#2B2D42">强加二级索引、排查机架网络或</text>
+<text x="436.0" y="441.0" font-size="12.2" fill="#2B2D42">机械扩容消费者实例数</text>
+<path d="M 646.4 408.2 C 646.6 429.8, 645.3 452.2, 645.9 473.7" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="656.0" y="423.0" font-size="12.2" fill="#2B2D42">SHOW ENGINE INNODB STATUS、</text>
+<text x="656.0" y="441.0" font-size="12.2" fill="#2B2D42">Redis LATENCY/THP、consumer-</text>
+<text x="656.0" y="459.0" font-size="12.2" fill="#2B2D42">groups</text>
+<path d="M 909.6 408.1 C 909.0 429.8, 909.4 452.2, 909.9 474.2" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="920.0" y="423.0" font-size="12.2" fill="#2B2D42">History List 超百万、</text>
+<text x="920.0" y="441.0" font-size="12.2" fill="#2B2D42">THP=always 配 fork、单批耗</text>
+<text x="920.0" y="459.0" font-size="12.2" fill="#2B2D42">时&gt;poll 间隔</text>
+<rect x="30.0" y="488.0" width="1100.0" height="78.0" rx="8.0" fill="#FFFFFF" fill-opacity="0.9"/><path d="M 38.6 487.6 Q 580.8 487.1, 1122.0 487.5 Q 1130.4 488.5, 1129.8 495.4 Q 1129.6 527.0, 1130.2 558.0 Q 1130.4 566.6, 1122.3 566.0 Q 580.6 566.4, 38.4 565.8 Q 29.7 566.6, 30.4 557.4 Q 31.1 527.6, 29.8 495.7 Q 30.5 488.1, 37.7 487.4" fill="none" stroke="#CFC7B6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 37.6 487.8 Q 579.7 489.6, 1122.5 488.4 Q 1129.7 488.7, 1129.9 496.3 Q 1131.3 526.0, 1129.4 558.2 Q 1130.6 566.6, 1121.2 566.1 Q 580.5 564.9, 38.3 565.3 Q 29.7 565.4, 30.3 557.5 Q 31.6 526.1, 29.9 495.9 Q 29.7 487.1, 38.2 488.5" fill="none" stroke="#CFC7B6" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<rect x="32.0" y="490.0" width="6" height="74.0" rx="3" fill="#6D28D9" opacity="0.82"/>
+<text x="46.0" y="509.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13.5" font-weight="700" fill="#4C1D95">云原生控制面</text>
+<text x="46.0" y="528.0" font-size="11" fill="#5C6378">DBG-13 ~ DBG-15</text>
+<rect x="46.0" y="533.0" width="90.5" height="18" rx="9" fill="#EDE9FE" stroke="#6D28D9" stroke-width="1"/><text x="91.3" y="545.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#4C1D95">间接承压盲区</text>
+<path d="M 206.4 493.7 C 206.8 515.8, 205.9 538.2, 206.3 559.9" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="216.0" y="509.0" font-size="12.2" fill="#2B2D42">etcd fsync 正常、集群 CPU/</text>
+<text x="216.0" y="527.0" font-size="12.2" fill="#2B2D42">内存剩 40%、节点 df -h 仅用</text>
+<text x="216.0" y="545.0" font-size="12.2" fill="#2B2D42">38%</text>
+<path d="M 426.1 494.4 C 426.1 515.8, 425.0 538.2, 426.3 560.4" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="436.0" y="509.0" font-size="12.2" fill="#2B2D42">给 etcd 换盘、盲目加工作节点</text>
+<text x="436.0" y="527.0" font-size="12.2" fill="#2B2D42">或只清理大体积日志文件</text>
+<path d="M 646.1 493.9 C 647.0 515.8, 646.0 538.2, 645.9 560.4" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="656.0" y="509.0" font-size="12.2" fill="#2B2D42">apiserver audit/APF 指标、</text>
+<text x="656.0" y="527.0" font-size="12.2" fill="#2B2D42">Webhook failurePolicy、df -i 与</text>
+<text x="656.0" y="545.0" font-size="12.2" fill="#2B2D42">lsof +L1</text>
+<path d="M 910.3 494.3 C 910.3 515.8, 909.2 538.2, 910.0 559.7" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="920.0" y="509.0" font-size="12.2" fill="#2B2D42">无 RV=0 全量 LIST、自依赖</text>
+<text x="920.0" y="527.0" font-size="12.2" fill="#2B2D42">Fail 死锁、inode 99.6% 叠已删</text>
+<text x="920.0" y="545.0" font-size="12.2" fill="#2B2D42">句柄</text>
+<rect x="30.0" y="574.0" width="1100.0" height="78.0" rx="8.0" fill="#FBF8F1" fill-opacity="0.9"/><path d="M 38.5 574.3 Q 579.5 573.8, 1122.2 573.8 Q 1130.6 573.9, 1130.2 581.4 Q 1129.3 612.0, 1130.2 644.5 Q 1129.7 651.5, 1122.6 652.0 Q 580.6 652.5, 38.5 652.7 Q 30.6 652.4, 30.2 644.1 Q 29.3 611.7, 30.4 581.6 Q 30.6 573.9, 38.5 574.1" fill="none" stroke="#CFC7B6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 37.8 574.1 Q 581.5 574.3, 1122.6 573.7 Q 1129.3 573.6, 1130.9 582.7 Q 1130.9 612.2, 1130.1 644.4 Q 1129.5 651.4, 1122.8 652.3 Q 581.4 652.3, 37.6 651.7 Q 29.7 651.4, 30.7 643.6 Q 30.3 613.4, 29.3 582.9 Q 29.6 573.5, 37.8 574.3" fill="none" stroke="#CFC7B6" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<rect x="32.0" y="576.0" width="6" height="74.0" rx="3" fill="#DC2626" opacity="0.82"/>
+<text x="46.0" y="595.0" font-family="'HanziPen SC', 'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'Comic Sans MS', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13.5" font-weight="700" fill="#991B1B">AI 与 GPU</text>
+<text x="46.0" y="614.0" font-size="11" fill="#5C6378">DBG-16 ~ DBG-18</text>
+<rect x="46.0" y="619.0" width="116.7" height="18" rx="9" fill="#FEE2E2" stroke="#DC2626" stroke-width="1"/><text x="104.3" y="631.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#991B1B">伪满载与静默盲区</text>
+<path d="M 205.8 579.7 C 206.9 601.8, 205.9 624.2, 206.0 645.9" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="216.0" y="595.0" font-size="12.2" fill="#2B2D42">全员 nvidia-smi 100%、QPS 仅</text>
+<text x="216.0" y="613.0" font-size="12.2" fill="#2B2D42">涨 15%、训练进程未崩溃继续跑</text>
+<path d="M 425.6 579.9 C 426.9 601.8, 425.8 624.2, 425.5 645.6" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="436.0" y="595.0" font-size="12.2" fill="#2B2D42">误判算力打满要求翻倍加卡，或</text>
+<text x="436.0" y="613.0" font-size="12.2" fill="#2B2D42">反复调学习率与清洗数据集</text>
+<path d="M 646.1 580.1 C 646.5 601.8, 646.3 624.2, 646.5 645.7" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="656.0" y="595.0" font-size="12.2" fill="#2B2D42">lspci LnkSta、ethtool PFC、DCGM</text>
+<text x="656.0" y="613.0" font-size="12.2" fill="#2B2D42">Tensor、vLLM metrics、dmesg Xid</text>
+<path d="M 910.1 580.3 C 910.9 601.8, 910.1 624.2, 910.4 646.3" fill="none" stroke="#E5DFD3" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/>
+<text x="920.0" y="595.0" font-size="12.2" fill="#2B2D42">PCIe 降速叠 PFC 反压、</text>
+<text x="920.0" y="613.0" font-size="12.2" fill="#2B2D42">Prefix 命中骤降抢占、单卡</text>
+<text x="920.0" y="631.0" font-size="12.2" fill="#2B2D42">DBE 传 NaN</text>
+<rect x="34.0" y="664.0" width="1092.0" height="34.5" rx="8.0" fill="#F7F3E8" fill-opacity="0.9"/><path d="M 41.9 663.6 Q 581.3 664.5, 1118.7 664.1 Q 1125.4 664.0, 1126.6 672.7 Q 1126.9 680.8, 1125.8 690.4 Q 1126.1 698.5, 1117.9 698.6 Q 580.2 698.6, 42.1 697.8 Q 34.6 699.1, 34.0 690.9 Q 33.8 680.0, 33.8 672.5 Q 33.4 663.8, 42.4 664.6" fill="none" stroke="#C7BEAA" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity="1.0"/><path d="M 42.2 663.7 Q 581.1 664.8, 1117.5 664.0 Q 1126.2 664.8, 1126.8 672.9 Q 1125.0 681.8, 1126.7 690.8 Q 1125.3 699.2, 1117.3 698.5 Q 579.5 697.7, 42.7 699.4 Q 34.9 698.8, 34.1 690.0 Q 35.5 682.1, 34.6 672.8 Q 33.8 663.9, 41.1 663.2" fill="none" stroke="#C7BEAA" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+<text x="46.0" y="684.0" font-size="12.5" fill="#5C6378">注：跨 18 案共同规律：凡是只看百分比均值、存活探针或应用层错误率，都会被至少 3 类高频假线索蒙蔽。</text>
+</svg>

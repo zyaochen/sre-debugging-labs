@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪假线索并锁定 gpu-073 慢卡",
+  "subtitle": "每轮终端采样裁决一个互斥命题，把 1024 卡模糊变慢逐层收敛到单一 PCIe 降速槽位",
+  "badge": "假设树",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "千卡步时 2.94s 且全员 GPU 100%",
+      "detail": "先拆单步耗时：数据、计算还是通信",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "共享存储 DataLoader 是否阻塞？",
+      "detail": "核查 dataloader_wait_ms_p99",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：存储 I/O 慢读",
+      "detail": "P99 仅 11.4ms（占步时 < 0.4%）",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "Tensor Core 是否真的打满算力？",
+      "detail": "dcgmi dmon -e 1001,1004 -c 1",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：算力正常饱和",
+      "detail": "Tensor 仅 22%，99% 为 NCCL 自旋",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "leaf-sw-09 下 16 台是否全员硬件异常？",
+      "detail": "pdsh lspci LnkSta | sort | uniq -c",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：整机架交换机故障",
+      "detail": "127 台均 Gen5 x16，仅 1 台降级",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：gpu-073 PCIe 降速 + PFC 风暴",
+      "detail": "Gen3 x8 令 busbw 跌至 41.2 GB/s",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "11.4ms 健康",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "AllReduce 1.64s",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "剪刀差 77%",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "转查网络与 PCIe",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "15 台被反压",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "唯一 Gen3 x8",
+      "tone": "red"
+    }
+  ],
+  "note": "严禁在未读 DCGM Tensor 利用率与 pdsh lspci 前直接重启千卡作业或误踢整机架 16 台节点。"
+}

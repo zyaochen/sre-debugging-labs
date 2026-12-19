@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "后端零日志为何骗过值班员：五维抓包与内核信号对照",
+  "subtitle": "把应用视角、网卡抓包点与 Netfilter 计数器并排对照，瞬间拆穿「后端健康」与「ACL 封禁」错觉",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测维度",
+  "name_col_width": 175,
+  "columns": [
+    "故障期现场实测",
+    "直觉误判方向",
+    "真实协议栈位置与语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.15, 1.15, 1.55, 0.75],
+  "rows": [
+    {
+      "name": "后端日志与 ss",
+      "subtitle": "ListenOverflows",
+      "badge": "盲区",
+      "tone": "slate",
+      "cells": [
+        "error_rate=0%，溢出=0",
+        "怀疑客户端误报或网络抖动",
+        "SYN 死在网关 Netfilter，从未进入后端协议栈",
+        "低（仅排他）"
+      ]
+    },
+    {
+      "name": "网关 tcpdump",
+      "subtitle": "AF_PACKET 抓包点",
+      "badge": "关键",
+      "tone": "blue",
+      "cells": [
+        "seq 1001 重传 +1.01s/+2.01s",
+        "误以为包已转发给后端",
+        "AF_PACKET 早于 Netfilter 钩子，只证明包进了网卡",
+        "高（定阶梯）"
+      ]
+    },
+    {
+      "name": "网卡驱动统计",
+      "subtitle": "ethtool -S / dev",
+      "badge": "排错锚",
+      "tone": "green",
+      "cells": [
+        "rx_dropped=0，无 ring 溢出",
+        "怀疑交换机或虚拟网卡抖动",
+        "确认二层驱动收包完整，丢包发生在三四层内核态",
+        "高（划边界）"
+      ]
+    },
+    {
+      "name": "conntrack 水位",
+      "subtitle": "sysctl count/max",
+      "badge": "铁证",
+      "tone": "amber",
+      "cells": [
+        "262053/262144，buckets=16384",
+        "仅看 CPU/内存监控完全绿灯",
+        "填充率 99.97%，桶平均链长 16（超标 4 倍）",
+        "极高（直接）"
+      ]
+    },
+    {
+      "name": "conntrack -S",
+      "subtitle": "与 dmesg 内核日志",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "insert_failed=17895，table full",
+        "不查 dmesg 永远不知静默丢包",
+        "drop 与 insert_failed 完全相等，锁定表满与冲突丢包",
+        "极高（定案）"
+      ]
+    }
+  ],
+  "note": "所有数值严格对齐 tools/forensics.py conntrack_snat_drop --seed 42 输出与 P1 告警现场。"
+}

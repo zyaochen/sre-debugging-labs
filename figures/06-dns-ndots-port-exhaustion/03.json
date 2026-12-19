@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "五维取证信号对照：为什么直连 dig 仅 2ms 而业务却卡满 5014ms",
+  "subtitle": "dig 默认不走 resolv.conf 搜索域也不并发双记录，因此天然免疫 ndots:5 放大与 UDP DNAT 撞表",
+  "badge": "信号对照",
+  "width": 1160,
+  "name_col_title": "观测信号",
+  "name_col_width": 175,
+  "columns": [
+    "故障现场实测",
+    "常见误判方向",
+    "真实底层语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.15, 1.1, 1.55, 0.8],
+  "rows": [
+    {
+      "name": "CoreDNS 水位",
+      "subtitle": "kubectl top pod",
+      "badge": "假线索",
+      "tone": "slate",
+      "cells": [
+        "192m / 188m（上限 24%）",
+        "扩副本就能压低 5s 超时",
+        "DNS 服务端空闲，排队并非发生在 CoreDNS",
+        "高（证伪 RH-1）"
+      ]
+    },
+    {
+      "name": "直连 dig 探针",
+      "subtitle": "dig +stats 外部域名",
+      "badge": "陷阱",
+      "tone": "amber",
+      "cells": [
+        "Query time: 2 msec",
+        "DNS 链路健康，怀疑应用代码慢",
+        "dig 默认 +nosearch 且只查 A，绕过了两重缺陷",
+        "高（反差锚点）"
+      ]
+    },
+    {
+      "name": "resolv.conf 配置",
+      "subtitle": "search + options",
+      "badge": "放大器",
+      "tone": "purple",
+      "cells": [
+        "4 个 search 域，ndots:5",
+        "Kubernetes 默认配置无需关注",
+        "2 点域名走 5 轮 × (A+AAAA) = 10 倍流量放大",
+        "极高（定量）"
+      ]
+    },
+    {
+      "name": "conntrack -S",
+      "subtitle": "宿主机每核计数",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "insert_failed=415, clash=1920",
+        "怀疑公网或外部权威 DNS 丢包",
+        "A/AAAA 同源端口 DNAT 撞表，包在宿主机本机被丢",
+        "极高（直接）"
+      ]
+    },
+    {
+      "name": "ss -s 与端口池",
+      "subtitle": "ip_local_port_range",
+      "badge": "铁证",
+      "tone": "red",
+      "cells": [
+        "28190 / 28232（99.85%）",
+        "把 EADDRNOTAVAIL 归因于 DNS 失败",
+        "26680 个 TIME_WAIT 耗尽 32768–60999 临时端口",
+        "极高（直接）"
+      ]
+    }
+  ],
+  "note": "所有数值严格对齐 python3 tools/forensics.py dns_ndots_ports --seed 42 输出。"
+}

@@ -1,0 +1,132 @@
+{
+  "type": "spacetime",
+  "title": "5400 秒空闲只读事务锁死 Purge 与执行计划翻车时序",
+  "subtitle": "BI 会话在 REPEATABLE READ 下读后未提交，90 分钟累积 420 万 Undo 版本并触发索引翻车",
+  "badge": "时间线",
+  "width": 1140,
+  "lane_height": 102,
+  "nodes": [
+    {
+      "id": "bi",
+      "label": "BI 只读会话",
+      "role": "bi_readonly (RR)",
+      "tone": "amber",
+      "icon": "zzz"
+    },
+    {
+      "id": "oltp",
+      "label": "在线写入流量",
+      "role": "1850 write TPS",
+      "tone": "blue",
+      "icon": "bolt"
+    },
+    {
+      "id": "purge",
+      "label": "InnoDB Purge",
+      "role": "History List 回收",
+      "tone": "red",
+      "icon": "clock"
+    },
+    {
+      "id": "opt",
+      "label": "查询优化器",
+      "role": "orders 分页查询",
+      "tone": "purple",
+      "icon": "server"
+    }
+  ],
+  "messages": [
+    {
+      "from": "bi",
+      "to": "purge",
+      "t1": 0.4,
+      "t2": 1.2,
+      "label": "开启 ReadView 钉死低水位",
+      "tone": "amber"
+    },
+    {
+      "from": "oltp",
+      "to": "purge",
+      "t1": 2.0,
+      "t2": 3.0,
+      "label": "持续写入 Undo 与 delete-mark",
+      "tone": "blue"
+    },
+    {
+      "from": "purge",
+      "to": "opt",
+      "t1": 5.3,
+      "t2": 6.1,
+      "label": "采样失真诱导改走 idx_created_at",
+      "tone": "red",
+      "dashed": true
+    },
+    {
+      "from": "bi",
+      "to": "purge",
+      "t1": 8.4,
+      "t2": 9.1,
+      "label": "KILL 481920 释放 ReadView",
+      "tone": "green"
+    },
+    {
+      "from": "purge",
+      "to": "opt",
+      "t1": 9.3,
+      "t2": 10.2,
+      "label": "Purge 回收并恢复 idx_user_created",
+      "tone": "green"
+    }
+  ],
+  "events": [
+    {
+      "node": "bi",
+      "t": 1.3,
+      "t2": 8.3,
+      "label": "idle-in-tx（Sleep 5400s，未 COMMIT）",
+      "tone": "amber",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "purge",
+      "t": 3.2,
+      "label": "水位卡死 trx 978412009",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "opt",
+      "t": 6.3,
+      "t2": 8.8,
+      "label": "逆扫 41.2 万行，P99 跳升至 268ms",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "below"
+    },
+    {
+      "node": "opt",
+      "t": 10.4,
+      "label": "P99 回落至 9.2ms",
+      "tone": "green",
+      "kind": "commit"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "oltp",
+      "t": 4.8,
+      "side": "top",
+      "tone": "blue",
+      "text": "1850 write TPS × 5400s × 0.42 ≈ 420 万条 Undo 版本无法回收"
+    },
+    {
+      "node": "opt",
+      "t": 4.6,
+      "side": "bottom",
+      "tone": "red",
+      "text": "t=55min 触发统计重算，ORDER BY LIMIT 20 误选时间索引逆向扫全表"
+    }
+  ],
+  "note": "即使 BI 会话在首条 SELECT 结束后全程处于 Sleep 状态，REPEATABLE READ 持有的 ReadView 仍锁死全局 Purge 水位。"
+}

@@ -1,0 +1,142 @@
+{
+  "type": "spacetime",
+  "title": "第 4000 步死亡四秒时序：从 HBM 双比特翻转到全局 NaN 空烧",
+  "subtitle": "还原 05:19:29Z 内核报 Xid 48/95 至 05:19:33Z 触发 P0 告警的跨层因果链，解释为何进程不退出",
+  "badge": "时序取证",
+  "width": 1160,
+  "lane_height": 96,
+  "nodes": [
+    {
+      "id": "nvrm",
+      "label": "HBM / NVRM 驱动",
+      "role": "gpu-040 PCI 86:00",
+      "tone": "red",
+      "icon": "crash"
+    },
+    {
+      "id": "r317",
+      "label": "Rank 317 (GPU 5)",
+      "role": "pid=44102",
+      "tone": "amber",
+      "icon": "server"
+    },
+    {
+      "id": "nccl",
+      "label": "NCCL AllReduce",
+      "role": "512 卡同步环",
+      "tone": "purple",
+      "icon": "bolt"
+    },
+    {
+      "id": "peers",
+      "label": "其余 511 个 Rank",
+      "role": "健康节点组",
+      "tone": "blue",
+      "icon": "server"
+    },
+    {
+      "id": "mon",
+      "label": "训练监控与调度",
+      "role": "无 Xid 熔断",
+      "tone": "slate",
+      "icon": "clock"
+    }
+  ],
+  "events": [
+    {
+      "node": "nvrm",
+      "t": 12,
+      "label": "05:19:29 Xid 48 DBE + Xid 95",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "r317",
+      "t": 26,
+      "label": "梯度张量读出 Inf (无 SIGKILL)",
+      "tone": "amber",
+      "kind": "dot"
+    },
+    {
+      "node": "peers",
+      "t": 22,
+      "label": "511 卡梯度正常 (0.41-0.44)",
+      "tone": "green",
+      "kind": "commit"
+    },
+    {
+      "node": "peers",
+      "t": 68,
+      "label": "step=4000 权重与 Adam 全变 NaN",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "mon",
+      "t": 84,
+      "label": "05:19:33 P0 告警 (exit_code=none)",
+      "tone": "red",
+      "kind": "dot"
+    }
+  ],
+  "messages": [
+    {
+      "from": "nvrm",
+      "to": "r317",
+      "t1": 15,
+      "t2": 24,
+      "label": "HBM 损坏行返回脏位 (pending=1)",
+      "tone": "red"
+    },
+    {
+      "from": "r317",
+      "to": "nccl",
+      "t1": 32,
+      "t2": 44,
+      "label": "送入含 Inf 梯度切片",
+      "tone": "amber"
+    },
+    {
+      "from": "peers",
+      "to": "nccl",
+      "t1": 32,
+      "t2": 44,
+      "label": "送入有限梯度",
+      "tone": "blue"
+    },
+    {
+      "from": "nccl",
+      "to": "peers",
+      "t1": 50,
+      "t2": 63,
+      "label": "广播 NaN 规约结果 (512/512)",
+      "tone": "purple"
+    },
+    {
+      "from": "peers",
+      "to": "mon",
+      "t1": 72,
+      "t2": 82,
+      "label": "上报 loss=NaN，继续跑 step 4001+",
+      "tone": "red",
+      "dashed": true
+    }
+  ],
+  "callouts": [
+    {
+      "node": "nvrm",
+      "t": 12,
+      "text": "Xid 48/95 比 P0 告警早 4 秒发生；此时进程仍存活继续推进迭代",
+      "side": "top",
+      "tone": "amber"
+    },
+    {
+      "node": "mon",
+      "t": 84,
+      "text": "缺少 Xid 熔断与有限性护栏，512 张 GPU 持续空烧算力却零有效梯度更新",
+      "side": "bottom",
+      "tone": "red"
+    }
+  ],
+  "note": "精确对齐内核 dmesg 时间戳 (05:19:29Z) 与训练告警时间戳 (05:19:33Z) 是建立物理因果铁证的关键一步。"
+}

@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪假线索并锁定长事务翻车",
+  "subtitle": "从主从延迟与表结构变更逐层证伪，穿透 PROCESSLIST 盲区锁定 5400 秒空闲只读事务",
+  "badge": "假设树",
+  "width": 1140,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "零发版 P99 飙升 42 倍且 CPU 89%",
+      "detail": "先切分外部回源流量与主库单 SQL 执行代价",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "从库复制延迟导致读流量回源主库？",
+      "detail": "SHOW REPLICA STATUS & 主库 QPS 同比",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：主从延迟回源",
+      "detail": "Seconds_Behind_Source=0，QPS 仅浮动 1.8%",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "发版或 DDL 导致缺失联合索引？",
+      "detail": "SHOW INDEX + EXPLAIN ANALYZE",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：索引缺失或新慢 SQL",
+      "detail": "idx_user_created 完好，却被弃用改扫 idx_created_at",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "为何 PROCESSLIST 看不见罪魁 SQL？",
+      "detail": "查 INNODB STATUS 与 innodb_trx",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "识破盲区：Sleep 会话仍持 ReadView",
+      "detail": "bi_readonly 处于 Sleep 但事务已活跃 5400 秒",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：History List 420 万诱发计划翻车",
+      "detail": "Purge 阻塞致统计漂移，逆向扫描 41.2 万行返 18 行",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "零延迟",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "流量未涨",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "计划翻车",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "追查统计漂移",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "勿只看活跃 SQL",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "对照 History List",
+      "tone": "red"
+    }
+  ],
+  "note": "未看 innodb_trx 就盲目重启主库或临时加索引，既抹除长事务铁证，也无法在 Purge 阻塞下根除计划漂移。"
+}

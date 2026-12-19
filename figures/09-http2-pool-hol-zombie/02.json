@@ -1,0 +1,97 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪假线索并锁定僵尸单连接",
+  "subtitle": "每步终端采样只推翻单一假说，把模糊的下游恢复后仍报 504 压缩至 fd=47 单条 TCP 连接",
+  "badge": "假设树",
+  "width": 1140,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "下游恢复 20 分钟，BFF 仍报 42.6% 504",
+      "detail": "下游错误率 0.1%，先切分故障边界",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "同宿主机新建直连 VIP 是否报错？",
+      "detail": "curl -s https://10.42.18.22:8443/healthz",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "证伪 RH-1：下游未恢复",
+      "detail": "直连 8ms 返回 200，下游真实正常",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "L4 VIP 后端表或 DNS 是否漏掉新 Pod？",
+      "detail": "查 Endpoints / ipvsadm 与多次建连落点",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "证伪 RH-2：LB 权重故障",
+      "detail": "12 个新 Pod 均在表内，新 TCP 均能命中",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "BFF 连接池持有几条 TCP 及流状态如何？",
+      "detail": "ss -tinp 与 curl localhost:9102/h2_pool_stats",
+      "tone": "purple"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：HTTP/2 单连接队头阻塞僵死",
+      "detail": "1 条 TCP，cwnd:2，snd_wnd:0，100/100 流卡 1184s",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "200 / 8ms",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "新连接健康",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "后端表完整",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "查既有长连接",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "0/12 新 Pod",
+      "tone": "red"
+    }
+  ],
+  "note": "同机 curl 秒通而应用报错是长连接粘滞最清晰的指纹，应立即转向 ss -tinp 与运行时连接池统计。"
+}

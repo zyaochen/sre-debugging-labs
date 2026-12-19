@@ -1,0 +1,79 @@
+{
+  "type": "matrix_diff",
+  "title": "慢泄漏为何突然断崖：五维取证信号对照拆穿三大误判假象",
+  "subtitle": "温和内存斜率与满载调度队列极易误导排障方向，只有栈分布与锁延迟剖析直指相变点",
+  "badge": "信号对照",
+  "width": 1140,
+  "name_col_title": "观测维度",
+  "name_col_width": 175,
+  "columns": [
+    "故障现场实测",
+    "直觉误判陷阱",
+    "真实运行时语义",
+    "排障置信度"
+  ],
+  "col_weights": [1.1, 1.15, 1.55, 0.8],
+  "rows": [
+    {
+      "name": "堆内存缓涨",
+      "subtitle": "heap_inuse 斜率",
+      "badge": "麻痹假象",
+      "tone": "amber",
+      "cells": [
+        "+1.8 GiB / 10h",
+        "远未 OOM，易被归为低优慢性泄漏",
+        "每 G 约 10 KiB 栈与闭包，背后藏 18.4 万存活根",
+        "低（易轻视）"
+      ]
+    },
+    {
+      "name": "调度器队列",
+      "subtitle": "schedtrace=1000",
+      "badge": "失真表象",
+      "tone": "slate",
+      "cells": [
+        "idleprocs=0, runqueue=942",
+        "表面酷似 16 核业务算力打满缺核",
+        "GC 辅助标记与锁唤醒队列联手塞满全局运行队列",
+        "中（须交叉）"
+      ]
+    },
+    {
+      "name": "下游与连接",
+      "subtitle": "RTT / http.conn",
+      "badge": "排错锚",
+      "tone": "green",
+      "cells": [
+        "下游 RTT 6.5ms，conn 620 个",
+        "Goroutine 暴涨常被误认为慢 RPC 积压",
+        "网络层占比仅 0.3%，彻底证伪下游与连接池瓶颈",
+        "高（排除依据）"
+      ]
+    },
+    {
+      "name": "Goroutine 剖析",
+      "subtitle": "pprof/goroutine",
+      "badge": "铁证一",
+      "tone": "purple",
+      "cells": [
+        "179,410 (97.4%) 在 Watcher",
+        "未加 debug=2 易忽略无缓冲 ch 死等",
+        "subscribe 忽略 ctx.Done() 致 G 永久 gopark",
+        "极高（根源）"
+      ]
+    },
+    {
+      "name": "Mutex 竞争剖析",
+      "subtitle": "pprof/mutex",
+      "badge": "铁证二",
+      "tone": "red",
+      "cells": [
+        "135.4s/min (94.8%)，p99=818ms",
+        "默认 fraction=0 关闭，线上常失明",
+        "Registry.Lookup 全局锁跨过 1ms 进入饥饿串行",
+        "极高（放大器）"
+      ]
+    }
+  ],
+  "note": "所有数值与 tools/forensics.py go_mutex_starve --seed 42 采样及 P1 告警快照严格一致。"
+}

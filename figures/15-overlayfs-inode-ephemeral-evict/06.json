@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：OverlayFS inode 耗尽四阶治理路径",
+  "subtitle": "先封锁调度并保留现场直方图，再避开 ARG_MAX 分批清理、释放句柄并从文件系统与 Pod 规约根治",
+  "badge": "处置路径",
+  "width": 1160,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜隔离保全",
+      "title": "Cordon 节点并固化只读取证快照",
+      "problem": "直接重启节点或误删容器会清零 upperdir 分布与 lsof +L1 句柄现场",
+      "breakthrough": "先 kubectl cordon 截断新调度，将 df -i、upperdir 前十目录与 deleted 列表写往外部目录",
+      "new_pain": "节点仍处于 DiskPressure 状态，已驱逐的 27 个 Pod 正等待在其他节点重建",
+      "tone": "red"
+    },
+    {
+      "era": "1–5 分钟｜安全释放",
+      "title": "无参数溢出清理文件并释放 1842 句柄",
+      "problem": "在 361 万文件目录执行 rm -rf * 会直接撞击 execve ARG_MAX 限制并拖垮磁盘 IO",
+      "breakthrough": "使用 find -delete 或 rsync --delete 逐批删空，随后优雅重启持有 deleted fd 的进程",
+      "new_pain": "若不限制业务定时任务写路径，20 小时后同节点或其他副本仍会重演 inode 归零",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜沙箱限额",
+      "title": "只读根文件系统叠加 emptyDir 限额",
+      "problem": "业务把 /tmp 会话缓存直接写进容器 writable layer，与同机所有容器共享 imagefs inode",
+      "breakthrough": "开启 readOnlyRootFilesystem: true，为临时目录挂载带 sizeLimit 的 emptyDir 或 memory 介质",
+      "new_pain": "仍有海量小镜像层或遗留业务在宿主机 ext4 固定 inode 表上存在隐性上限风险",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜底座换代",
+      "title": "迁移 XFS ftype=1 并前置 files_free 告警",
+      "problem": "ext4 格式化即锁死 419 万 inode 上限，且传统容量监控只盯磁盘块字节使用率",
+      "breakthrough": "containerd 数据盘统一采用 XFS（ftype=1 动态分配 inode），接入 inode 剩余率 20% 预警",
+      "new_pain": "XFS 在极端碎片化时仍需监控 AG 空闲连续簇，并配套 containerd 镜像 GC 巡检",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "清理红线",
+      "text": "严禁对百万小文件目录直接执行 rm -rf *；应改用 find -delete 或空目录 rsync --delete",
+      "tone": "amber"
+    },
+    {
+      "title": "前置告警",
+      "text": "node_filesystem_files_free / files < 0.20 必须早于 kubelet 5% 硬驱逐线触发",
+      "tone": "teal"
+    }
+  ],
+  "note": "长效改造把「单容器小文件泄漏」收敛到 Pod 自身配额边界，杜绝整机级联驱逐。"
+}

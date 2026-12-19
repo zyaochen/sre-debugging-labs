@@ -1,0 +1,32 @@
+{
+  "type": "state_machine",
+  "title": "值班排障状态机：先保全后止血的收敛闭环 vs 盲目重启毁灭现场的反模式循环",
+  "subtitle": "在 S0 告警触发后的前 30 秒做出路径分叉，直接决定事故是 15 分钟闭环还是数天反复复发",
+  "badge": "值班状态机",
+  "width": 1120,
+  "row_height": 152,
+  "states": [
+    {"id": "alert", "label": "S0 残缺告警", "sub": "第一屏绿灯与症状冲突", "row": 0, "col": 0, "tone": "amber", "icon": "bolt"},
+    {"id": "preserve", "label": "S1 30s保全", "sub": "只读快照双点落盘", "row": 0, "col": 1, "tone": "blue", "icon": "clock"},
+    {"id": "mitigate", "label": "S2 60s止血", "sub": "摘流/隔离/参数热缓", "row": 0, "col": 2, "tone": "teal", "icon": "server"},
+    {"id": "falsify", "label": "S3 假设证伪", "sub": "底层计数一票否决", "row": 1, "col": 2, "tone": "purple", "icon": "server"},
+    {"id": "close", "label": "S4 定量闭环", "sub": "公式对齐+防复发门禁", "row": 1, "col": 1, "tone": "green", "icon": "crown"},
+    {"id": "panic", "label": "反模式 盲目重启", "sub": "现场清空+潜伏复发", "row": 1, "col": 0, "tone": "red", "icon": "crash"}
+  ],
+  "transitions": [
+    {"from": "alert", "to": "preserve", "label": "先采只读证据", "tone": "blue", "curve": -16},
+    {"from": "preserve", "to": "mitigate", "label": "证据落盘完成", "tone": "teal", "curve": -16},
+    {"from": "mitigate", "to": "falsify", "label": "业务恢复后深查", "tone": "purple", "curve": 18},
+    {"from": "falsify", "to": "close", "label": "全假线索证伪", "tone": "green", "curve": 16},
+    {"from": "alert", "to": "panic", "label": "跳过取证直接杀进程", "tone": "red", "dashed": true, "curve": 28},
+    {"from": "panic", "to": "alert", "label": "流量回来再次触发", "tone": "red", "dashed": true, "curve": 48},
+    {"from": "falsify", "to": "preserve", "label": "发现双根因补采", "tone": "amber", "dashed": true, "curve": -20}
+  ],
+  "guards_title": "值班状态机硬护栏（On-Call Safety Guards）",
+  "guards": [
+    "未完成 30 秒只读保全前，禁止执行 kubectl delete pod、systemctl restart 或清空内核统计计数器。",
+    "涉及自锁控制面（DBG-14）或全集群传染（DBG-13/16/18）时，先切离单点肇事者或临时豁免准入，严禁全量并发重启引发惊群。",
+    "若 S3 证伪后定量公式仍差一个数量级，必须回退 S1 补采第二根因（如 DBG-11、DBG-15），绝不草率结案。"
+  ],
+  "note": "对比两条路径：右侧 S0→S1→S2→S3→S4 在 15 分钟内拿到决定性证据并彻底根治；左侧 S0↔盲目重启会在高峰期周而复始。"
+}

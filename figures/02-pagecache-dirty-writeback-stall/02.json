@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三步证伪假线索并锁定脏页硬阈值",
+  "subtitle": "每步只用一个只读内核命令裁决单条假说，快速剥离坏盘、死锁与日志锁干扰",
+  "badge": "假设树",
+  "width": 1160,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "每 60s 写接口冻住 7.9s，96 线程进 D 状态",
+      "detail": "先切分硬件介质故障、用户态锁与内核写回路径",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "NVMe 是否存在坏块或过热降速？",
+      "detail": "nvme smart-log /dev/nvme0n1",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "证伪 RH-1：NVMe 坏块或热降频",
+      "detail": "media_errors=0，41°C，持续写 3.2 GB/s",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "96 线程是否卡在应用层全局互斥锁？",
+      "detail": "cat /proc/<pid>/stack",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "证伪 RH-2：用户态 Mutex 死锁",
+      "detail": "栈顶全在 io_schedule，非 futex_wait",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "是否卡在 ext4 jbd2 日志提交锁？",
+      "detail": "核对栈帧与 /proc/meminfo 脏页水位",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除 ext4 日志锁与间歇空闲盘错觉",
+      "detail": "栈在 balance_dirty_pages，无 jbd2 阻塞",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：dirty_ratio=20 硬线阻塞",
+      "detail": "Dirty 51.54 GiB 越 51.2 GiB，同步回写",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "SMART 全零",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "介质健康",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "非 futex",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "全在内核 D 态",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "非日志锁",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "查 Dirty/sysctl",
+      "tone": "red"
+    }
+  ],
+  "note": "未查 /proc/<pid>/stack 与 /proc/meminfo 前切忌盲目报修换盘或重启进程，以免丢失 51.54 GiB 脏页峰值铁证。"
+}

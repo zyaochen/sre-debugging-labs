@@ -1,0 +1,131 @@
+{
+  "type": "spacetime",
+  "title": "无 resourceVersion 全量 LIST 绕过 Watch Cache 并引爆 apiserver 堆内存",
+  "subtitle": "cost-sync 以 11.5 QPS 轮询 /api/v1/pods?limit=0，直击 etcd 并以 6.91 GiB/s 堆分配速率撞穿 64 GiB 上限",
+  "badge": "请求放大链",
+  "width": 1140,
+  "lane_height": 100,
+  "nodes": [
+    {
+      "id": "ctrl",
+      "label": "cost-sync",
+      "role": "30s 并发轮询池",
+      "tone": "amber",
+      "icon": "bolt"
+    },
+    {
+      "id": "apf",
+      "label": "APF 与队列",
+      "role": "workload-low",
+      "tone": "blue",
+      "icon": "clock"
+    },
+    {
+      "id": "cache",
+      "label": "Watch Cache",
+      "role": "内存增量缓存",
+      "tone": "slate",
+      "icon": "server"
+    },
+    {
+      "id": "etcd",
+      "label": "etcd v3",
+      "role": "DB 2.4GB / WAL<8ms",
+      "tone": "green",
+      "icon": "crown"
+    }
+  ],
+  "messages": [
+    {
+      "from": "ctrl",
+      "to": "apf",
+      "t1": 0.4,
+      "t2": 1.3,
+      "label": "GET /api/v1/pods?limit=0 (11.5/s)",
+      "tone": "amber"
+    },
+    {
+      "from": "apf",
+      "to": "cache",
+      "t1": 2.0,
+      "t2": 2.8,
+      "label": "RV 为空直接跳过缓存",
+      "tone": "slate",
+      "lost": true
+    },
+    {
+      "from": "apf",
+      "to": "etcd",
+      "t1": 3.0,
+      "t2": 4.2,
+      "label": "透传全量线性一致读",
+      "tone": "blue"
+    },
+    {
+      "from": "etcd",
+      "to": "apf",
+      "t1": 4.6,
+      "t2": 5.9,
+      "label": "回传 14,200 Pod (256.5 MiB)",
+      "tone": "green"
+    },
+    {
+      "from": "apf",
+      "to": "ctrl",
+      "t1": 8.6,
+      "t2": 9.8,
+      "label": "200 响应慢写，其余 429/504",
+      "tone": "red",
+      "dashed": true
+    }
+  ],
+  "events": [
+    {
+      "node": "apf",
+      "t": 1.5,
+      "label": "占高额 Seat，排队 480",
+      "tone": "amber",
+      "kind": "dot"
+    },
+    {
+      "node": "apf",
+      "t": 6.1,
+      "t2": 8.4,
+      "label": "Go 堆反序列化 + 编码放大 2.4x (6.91 GiB/s)",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "apf",
+      "t": 8.5,
+      "label": "RSS 61.4GiB -> OOMKilled",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "etcd",
+      "t": 4.4,
+      "label": "WAL fsync 正常",
+      "tone": "green",
+      "kind": "commit"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "apf",
+      "t": 3.6,
+      "side": "top",
+      "tone": "amber",
+      "text": "缺 resourceVersion=0 且 limit=0 禁用分页，单次请求一口气搬运 14,200 个完整 Pod"
+    },
+    {
+      "node": "etcd",
+      "t": 7.2,
+      "side": "bottom",
+      "tone": "red",
+      "text": "apiserver OOM 重启后全集群 Informer 断连重同步，引发二次 LIST 雪崩"
+    }
+  ],
+  "note": "数据对齐 tools/forensics.py apiserver_list_oom --seed 42；etcd 自身读写延迟健康，瓶颈在 apiserver 序列化堆放大与 APF 队列耗尽。"
+}

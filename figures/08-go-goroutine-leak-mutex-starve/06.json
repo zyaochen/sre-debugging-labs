@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：Go 泄漏与锁饥饿四阶治理路径",
+  "subtitle": "先摘流留证再滚动泄压，随后同步修复 channel 退出路径、消除全局读锁并建立 CI 防线",
+  "badge": "处置路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜摘流留证",
+      "title": "隔离单副本保全 pprof，严禁全量盲重启",
+      "problem": "直接重启所有 Pod 会瞬间销毁 18.5 万泄漏调用栈与 mutex 竞争快照",
+      "breakthrough": "摘除 1 个重灾副本流量，30 秒抓齐 goroutine?debug=2、mutex、heap 与 5s trace",
+      "new_pain": "单点留证期间其余副本同样接近第 8 小时阈值，需立即启动业务侧止血",
+      "tone": "red"
+    },
+    {
+      "era": "1–15 分钟｜分批泄压",
+      "title": "灰度滚动重启业务副本恢复 P999",
+      "problem": "在线副本锁队列陷在饥饿态无法自愈，持续消耗全链路错误预算",
+      "breakthrough": "按 20% 批次错峰重启（避开下游冷启动惊群），将活跃 Goroutine 压回 2.4k 恢复 28ms",
+      "new_pain": "仅重启只能买来约 7 小时安全窗口，未修代码前泄漏会以 18.2k/h 再次逼近红线",
+      "tone": "amber"
+    },
+    {
+      "era": "短期修复｜双点根治",
+      "title": "补齐 ctx.Done() 退出并移除全局读锁",
+      "problem": "无缓冲 channel 写缺少取消分支致永久泄漏；Registry 全局 RWMutex 无法扛高并发",
+      "breakthrough": "subscribe 加 select ctx.Done() 退出，Lookup 热路径改 atomic.Pointer 无锁快照或分片锁",
+      "new_pain": "仅修本次热点函数不能防止未来其他模块再次引入隐性 goroutine 泄漏",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜门禁告警",
+      "title": "SetMutexProfileFraction + goleak + 斜率告警",
+      "problem": "线上默认关闭 mutex 剖析，且仅靠 OOM 或静态内存上限无法提前预警第 8 小时断崖",
+      "breakthrough": "常驻采样 SetMutexProfileFraction(5)，单测接入 uber-go/goleak，加 go_goroutines 斜率告警",
+      "new_pain": "需控制 mutex/block 采样率与 trace 采集时长，避免观测本身引入显著 CPU 开销",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "取证红线",
+      "text": "重启前必抓 goroutine?debug=2 与 mutex/trace；内存态调用栈一旦进程退出即永久丢失",
+      "tone": "amber"
+    },
+    {
+      "title": "前置预警",
+      "text": "监控 deriv(go_goroutines[30m]) 持续正斜率，在第 1 小时而非第 8 小时拦截泄漏",
+      "tone": "teal"
+    }
+  ],
+  "note": "双因耦合故障必须同时修「泄漏源」与「单锁热点」，只修其一仍会埋下高并发尾延迟隐患。"
+}

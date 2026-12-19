@@ -1,0 +1,55 @@
+{
+  "type": "evolution_chain",
+  "title": "从 1 分钟止血到长期免疫：cgroups v2 CPU 节流四阶治理路径",
+  "subtitle": "先冻结内核计数器再放开硬上限，随后按服务延迟等级重塑配额、突发与告警防线",
+  "badge": "处置路径",
+  "width": 1140,
+  "cols": 2,
+  "steps": [
+    {
+      "era": "0–1 分钟｜止血保全",
+      "title": "快照现场证据，严禁盲目重启",
+      "problem": "直接重启 Pod 会瞬间清零 cpu.stat 与 PSI 统计，抹除全部节流铁证",
+      "breakthrough": "30 秒抓取 cpu.max/stat/pressure、mpstat 与 jstat，摘除异常节点流量保 SLO",
+      "new_pain": "单靠切流只能暂缓雪崩，未改配额前其余副本在流量转移后同样会撞墙",
+      "tone": "red"
+    },
+    {
+      "era": "1–5 分钟｜在线解除",
+      "title": "放开或临时抬高 cpu.max 硬上限",
+      "problem": "2 核硬配额与 32 工作线程模型错配，每 100ms 周期被冻结 86ms",
+      "breakthrough": "调大 limits.cpu 或置为 max 100000，接口 P99 在单周期内由 218ms 回落至 21ms",
+      "new_pain": "混部节点若无节制放开硬上限，批量任务可能反向挤占核心在线业务",
+      "tone": "amber"
+    },
+    {
+      "era": "短期加固｜参数对齐",
+      "title": "启用 cpu.max.burst 并收敛线程数",
+      "problem": "业务微突发仅持续 10–30ms，但无突发缓冲的硬周期会将低均值容器频繁切停",
+      "breakthrough": "开启 Linux 5.14+ cpu.max.burst 借用闲置结余，按核数对齐 JVM ActiveProcessorCount",
+      "new_pain": "单点参数调优难以推广全集群，新上线模板仍可能沿用过紧的 limits",
+      "tone": "blue"
+    },
+    {
+      "era": "长期免疫｜体系防御",
+      "title": "延迟敏感服务改权重保障加 PSI 告警",
+      "problem": "分钟级均值 CPU 监控对亚秒级冻结天然失明，值班只能在 P99 崩后被动救火",
+      "breakthrough": "在线服务主靠 requests（cpu.weight）保下限，取消盲目硬 limits，接入节流率与 PSI 告警",
+      "new_pain": "需要配套节点水位超卖红线与离在线混部隔离（Guaranteed/Burstable 分池）",
+      "tone": "green"
+    }
+  ],
+  "sticky_notes": [
+    {
+      "title": "取证红线",
+      "text": "严禁先重启后排查：/sys/fs/cgroup/cpu.stat 随容器销毁立即清零",
+      "tone": "amber"
+    },
+    {
+      "title": "前置告警",
+      "text": "节流周期占比 > 10% 且 PSI cpu some avg60 > 5% 应早于 P99 触发",
+      "tone": "teal"
+    }
+  ],
+  "note": "长效改造需结合业务延迟 SLO 与节点混部策略权衡，避免把单点节流变成跨容器吵闹邻居。"
+}

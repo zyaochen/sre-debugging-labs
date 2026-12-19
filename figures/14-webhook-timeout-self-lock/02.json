@@ -1,0 +1,110 @@
+{
+  "type": "decision_tree",
+  "title": "5 至 15 分钟假设树排除：三刀证伪调度器与容量假线索，锁定 Webhook 自锁",
+  "subtitle": "每步终端命令只裁决单一互斥假说，迅速把控制面停摆从调度层收束到动态准入层",
+  "badge": "假设树",
+  "width": 1140,
+  "nodes": [
+    {
+      "id": "q0",
+      "kind": "question",
+      "label": "排空 2 节点后 318 Pod 无法创建重建",
+      "detail": "先判 Pod 对象是否已落盘进入待调度队列",
+      "tone": "blue"
+    },
+    {
+      "id": "q1",
+      "kind": "question",
+      "label": "kube-scheduler 是否卡死或崩溃？",
+      "detail": "kubectl -n kube-system get pod -l component=kube-scheduler",
+      "tone": "teal"
+    },
+    {
+      "id": "a1",
+      "kind": "antipattern",
+      "label": "排除假线索：调度器挂起",
+      "detail": "1/1 Running 42d；Pod 未入库故调度器无活可干",
+      "tone": "slate"
+    },
+    {
+      "id": "q2",
+      "kind": "question",
+      "label": "集群剩余 CPU/内存是否耗尽？",
+      "detail": "kubectl describe nodes 核对 Allocatable 余量",
+      "tone": "amber"
+    },
+    {
+      "id": "a2",
+      "kind": "antipattern",
+      "label": "排除假线索：集群资源不足",
+      "detail": "集群剩余可分配资源超 40%，且无 FailedScheduling",
+      "tone": "slate"
+    },
+    {
+      "id": "q3",
+      "kind": "question",
+      "label": "FailedCreate 报错来自 etcd 还是 Webhook？",
+      "detail": "kubectl get events --field-selector reason=FailedCreate",
+      "tone": "purple"
+    },
+    {
+      "id": "a3",
+      "kind": "antipattern",
+      "label": "排除假线索：etcd 写入异常",
+      "detail": "事件明指 webhook inject.sec.io 10s 超时",
+      "tone": "slate"
+    },
+    {
+      "id": "r1",
+      "kind": "recommend",
+      "label": "锁定根因：Webhook 自锁死循环",
+      "detail": "Fail + 空选择器 + Endpoints=<none> 拦截自身重建",
+      "tone": "red"
+    }
+  ],
+  "edges": [
+    {
+      "from": "q0",
+      "to": "q1",
+      "label": "第 2 分钟",
+      "tone": "blue"
+    },
+    {
+      "from": "q1",
+      "to": "a1",
+      "label": "调度器健康",
+      "tone": "slate"
+    },
+    {
+      "from": "q1",
+      "to": "q2",
+      "label": "核查资源水位",
+      "tone": "teal"
+    },
+    {
+      "from": "q2",
+      "to": "a2",
+      "label": "余量 > 40%",
+      "tone": "slate"
+    },
+    {
+      "from": "q2",
+      "to": "q3",
+      "label": "穿透 API 准入",
+      "tone": "amber"
+    },
+    {
+      "from": "q3",
+      "to": "a3",
+      "label": "etcd 正常",
+      "tone": "slate"
+    },
+    {
+      "from": "q3",
+      "to": "r1",
+      "label": "查配置与 Endpoints",
+      "tone": "red"
+    }
+  ],
+  "note": "排障口诀：看清事件是 FailedScheduling 还是 FailedCreate，一字之差决定查调度器还是查准入链。"
+}

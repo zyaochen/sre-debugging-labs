@@ -1,0 +1,130 @@
+{
+  "type": "spacetime",
+  "title": "100ms 配额周期内 32 个线程前 14ms 耗尽预算并冻结 86ms",
+  "subtitle": "cpu.max = 200000 100000（2 核配额）；高并发突发下多核并行瞬间抽干配额桶",
+  "badge": "时间线",
+  "width": 1120,
+  "lane_height": 100,
+  "nodes": [
+    {
+      "id": "client",
+      "label": "入口请求",
+      "role": "checkout-api",
+      "tone": "slate",
+      "icon": "bolt"
+    },
+    {
+      "id": "workers",
+      "label": "32 工作线程",
+      "role": "并行占 16 核",
+      "tone": "blue",
+      "icon": "server"
+    },
+    {
+      "id": "cfs",
+      "label": "CFS 带宽控制",
+      "role": "配额 200ms/100ms",
+      "tone": "red",
+      "icon": "clock"
+    },
+    {
+      "id": "rpc",
+      "label": "下游支付库存",
+      "role": "P99 = 8.4ms",
+      "tone": "green",
+      "icon": "server"
+    }
+  ],
+  "messages": [
+    {
+      "from": "client",
+      "to": "workers",
+      "t1": 0.3,
+      "t2": 1.1,
+      "label": "突发并发请求涌入",
+      "tone": "blue"
+    },
+    {
+      "from": "workers",
+      "to": "cfs",
+      "t1": 1.2,
+      "t2": 2.2,
+      "label": "16 核并行消耗 200ms",
+      "tone": "amber"
+    },
+    {
+      "from": "cfs",
+      "to": "workers",
+      "t1": 2.5,
+      "t2": 3.3,
+      "label": "配额归零触发摘队",
+      "tone": "red",
+      "dashed": true
+    },
+    {
+      "from": "workers",
+      "to": "rpc",
+      "t1": 8.7,
+      "t2": 9.3,
+      "label": "解冻调用下游(8.4ms)",
+      "tone": "green"
+    },
+    {
+      "from": "workers",
+      "to": "client",
+      "t1": 9.6,
+      "t2": 10.4,
+      "label": "跨周期返回 P99≈218ms",
+      "tone": "red"
+    }
+  ],
+  "events": [
+    {
+      "node": "cfs",
+      "t": 1.0,
+      "label": "周期初下发 200ms",
+      "tone": "blue",
+      "kind": "commit"
+    },
+    {
+      "node": "cfs",
+      "t": 2.4,
+      "label": "14ms 时配额耗尽",
+      "tone": "red",
+      "kind": "crash"
+    },
+    {
+      "node": "workers",
+      "t": 2.5,
+      "t2": 8.5,
+      "label": "全组冻结 86ms（所有线程移出运行队列）",
+      "tone": "red",
+      "kind": "gc_pause",
+      "pos": "above"
+    },
+    {
+      "node": "cfs",
+      "t": 8.5,
+      "label": "100ms 周期补桶解冻",
+      "tone": "green",
+      "kind": "commit"
+    }
+  ],
+  "callouts": [
+    {
+      "node": "workers",
+      "t": 5.5,
+      "side": "top",
+      "tone": "amber",
+      "text": "配额按核时累计：16 核并行只需 12.5–14ms 就能抽干 200ms 预算"
+    },
+    {
+      "node": "cfs",
+      "t": 5.5,
+      "side": "bottom",
+      "tone": "red",
+      "text": "两次冻结叠加调度排队，单请求端到端延迟轻松跨过 200ms"
+    }
+  ],
+  "note": "宿主机其余 48 核完全空闲，但 cgroups v2 配额约束让容器在 86% 的周期挂钟时间内被迫停摆。"
+}
