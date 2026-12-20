@@ -26,7 +26,7 @@ import forensics
 
 def build_bundle(seed: int = 42) -> dict[str, Any]:
     cases: list[dict[str, Any]] = []
-    for case_id, fn in forensics.CASES.items():
+    for fn in forensics.CASES.values():
         data = fn(seed)
         cases.append(
             {
