@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>生产故障现场取证与排障实录 · 交互终端破案实验室</title>
+  <link rel="stylesheet" href="./style.css" />
+  <style>
+    .forensics-pane { display: grid; gap: 12px; margin-top: 12px; }
+    .pager-strip { padding: 10px 14px; border-radius: 10px; border: 2px solid var(--red-stroke); background: var(--red-fill); color: var(--red-text); font-size: 12.5px; line-height: 1.55; }
+    .pager-strip code { font-family: var(--font-mono); font-size: 11.5px; }
+    .snap-box { border: 1.5px solid var(--paper-border); border-radius: 10px; background: var(--paper-card); padding: 10px 12px; }
+    .snap-cmd { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; color: var(--blue-text); margin-bottom: 6px; word-break: break-all; }
+    .snap-out { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--paper-inset, rgba(0,0,0,0.04)); font-family: var(--font-mono); font-size: 11px; line-height: 1.48; overflow-x: auto; white-space: pre-wrap; color: var(--ink); }
+    .rh-grid { display: grid; gap: 8px; }
+    .rh-card { border: 1.5px dashed var(--amber-stroke); border-radius: 10px; padding: 8px 12px; background: var(--amber-fill); color: var(--amber-text); font-size: 12px; line-height: 1.5; }
+    .rh-card.falsified { border-style: solid; border-color: var(--green-stroke); background: var(--green-fill); color: var(--green-text); }
+    .rh-claim { font-weight: 700; }
+    .rh-card.falsified .rh-claim { text-decoration: line-through; opacity: 0.85; }
+    .rc-card { border: 2px solid var(--green-stroke); border-radius: 10px; padding: 12px 14px; background: var(--green-fill); color: var(--green-text); font-size: 12.5px; line-height: 1.6; }
+    .rc-metrics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .rc-pill { font-family: var(--font-mono); font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--paper-border); background: var(--paper-card); color: var(--ink); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <a class="home-link" href="../" title="返回《生产故障现场取证与排障实录》电子书首页">
+          <span aria-hidden="true">&#8592;</span>
+          <span>返回电子书</span>
+        </a>
+        <h1 class="site-title">生产故障现场取证与排障实录 · 交互终端破案实验室</h1>
+        <span class="title-badge">18 案真快照 · 纯浏览器运行</span>
+      </div>
+      <div class="topbar-actions">
+        <span id="badge-count-chip" class="badge-chip" title="已解锁的通关挑战徽章">徽章 0/8</span>
+        <button id="share-link-btn" class="theme-btn" type="button" title="复制当前实验状态的直达链接">&#128279; 分享现场</button>
+        <button id="scene-card-btn" class="theme-btn" type="button" title="把当前实验状态画成一张可保存的图片卡片">&#128247; 存为卡片</button>
+        <button id="theme-toggle" class="theme-btn" type="button" aria-label="切换深浅色手账模式">
+          <span id="theme-icon" aria-hidden="true">&#9790;</span>
+          <span id="theme-label">深色手账</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <div id="cors-notice" class="notice-banner hidden" role="status">
+      <div>
+        <strong>本地 file:// 访问提示：</strong>浏览器安全策略拦截了数据文件读取。请在仓库根目录执行
+        <code>python3 -m http.server 8000</code> 后访问 <code>http://localhost:8000/playground/</code>。
+      </div>
+      <button id="dismiss-notice" class="pb-btn" type="button">知道了</button>
+    </div>
+
+    <nav class="tab-nav" id="tab-nav" aria-label="交互模块导航">
+      <button class="tab-btn active" data-tab="0" data-tone="red" type="button">
+        <span class="tab-num">01</span>
+        <span class="tab-label">Linux 内核（3 案）</span>
+      </button>
+      <button class="tab-btn" data-tab="1" data-tone="blue" type="button">
+        <span class="tab-num">02</span>
+        <span class="tab-label">网络边界（3 案）</span>
+      </button>
+      <button class="tab-btn" data-tab="2" data-tone="amber" type="button">
+        <span class="tab-num">03</span>
+        <span class="tab-label">语言运行时（3 案）</span>
+      </button>
+      <button class="tab-btn" data-tab="3" data-tone="purple" type="button">
+        <span class="tab-num">04</span>
+        <span class="tab-label">存储数据面（3 案）</span>
+      </button>
+      <button class="tab-btn" data-tab="4" data-tone="teal" type="button">
+        <span class="tab-num">05</span>
+        <span class="tab-label">云原生控制面（3 案）</span>
+      </button>
+      <button class="tab-btn" data-tab="5" data-tone="green" type="button">
+        <span class="tab-num">06</span>
+        <span class="tab-label">AI 与 GPU（3 案）</span>
+      </button>
+      <button class="tab-btn" data-tab="6" data-tone="red" type="button">
+        <span class="tab-num">07</span>
+        <span class="tab-label">值班盲测抽案</span>
+      </button>
+      <button class="tab-btn" data-tab="7" data-tone="slate" type="button">
+        <span class="tab-num">08</span>
+        <span class="tab-label">18 案六域剧场</span>
+      </button>
+    </nav>
+
+    <section class="workbench" aria-live="polite">
+      <div class="stage-col">
+        <div class="sketch-card stage-card">
+          <div class="stage-header">
+            <div>
+              <h2 id="stage-title" class="stage-title">加载中...</h2>
+              <div id="stage-subtitle" class="stage-subtitle"></div>
+            </div>
+            <div id="stage-header-extra"></div>
+          </div>
+          <div id="stage-host"></div>
+          <div id="stage-caption" class="event-strip hidden"></div>
+        </div>
+
+        <div id="playback-bar" class="playback-bar">
+          <div class="playback-btns">
+            <button id="btn-play" class="pb-btn primary" type="button">播放</button>
+            <button id="btn-prev" class="pb-btn" type="button">上一步</button>
+            <button id="btn-next" class="pb-btn" type="button">下一步</button>
+            <button id="btn-reset" class="pb-btn" type="button">重置</button>
+          </div>
+          <div class="timeline-wrap">
+            <input id="timeline-slider" class="timeline-slider" type="range" min="0" max="3" value="0" aria-label="破案步骤时间轴" />
+            <span id="timeline-counter" class="timeline-counter">1 / 4</span>
+          </div>
+          <select id="speed-select" class="speed-select" aria-label="播放倍速">
+            <option value="1800">0.6x 慢速</option>
+            <option value="1100" selected>1.0x 标准</option>
+            <option value="600">1.8x 快速</option>
+            <option value="300">3.5x 极速</option>
+          </select>
+        </div>
+      </div>
+
+      <aside class="sidebar">
+        <div id="invariant-panel" class="sketch-card panel-card"></div>
+        <div id="controls-panel" class="sketch-card panel-card"></div>
+        <div id="explainer-panel" class="sketch-card panel-card"></div>
+      </aside>
+    </section>
+
+    <footer class="footer">
+      <div>
+        <strong>生产故障现场取证与排障实录 · 交互终端破案实验室</strong> · 零第三方依赖，纯原生 SVG + ES6；18 案终端快照与波形由 <code>tools/forensics.py --seed 42</code> 确定性导出。
+      </div>
+      <div>
+        <a href="../">返回电子书</a> ·
+        <a href="../19-forensics-symptom-atlas/">18 案症状反查总表（DBG-19）</a> ·
+        <a href="https://zyaochen.github.io/labs.html">全部 SRE 游乐场</a>
+      </div>
+    </footer>
+  </main>
+
+  <script src="./pg_core.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

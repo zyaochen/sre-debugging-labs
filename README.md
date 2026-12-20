@@ -2,6 +2,7 @@
 
 - 在线阅读：<https://zyaochen.github.io/sre-debugging-labs/>
 - 目录入口：[`book/README.md`](./book/README.md)（`DBG-00`）
+- 交互游乐场：<https://zyaochen.github.io/sre-debugging-labs/playground/>，覆盖全部 18 案（六大故障域破案台 + 跨 18 案值班盲测抽案 + 18 案六域全景剧场），终端快照与波形直接由 `tools/forensics.py --seed 42` 导出，零后端纯浏览器运行
 
 一本面向一线值班终端的个人故障取证笔记，也是五卷 SRE 编外体系的第五卷。全书围绕六大基础设施故障域（Linux 系统与内核、网络与边界、语言运行时、存储与数据面、云原生与平台控制面、AI 基础设施与 GPU）组织 **18 篇现场破案实录** 与 **1 篇全景症状反查总表**（`DBG-01` 至 `DBG-19`，另加总览 `DBG-00` 共 **20 章**，正文与索引合计 **62.9 万字符**），配套纯 Python 标准库确定性取证引擎 [`tools/forensics.py`](./tools/forensics.py)（18 个故障场景、`seed=42` 字节级可复现）、**114 张**零第三方依赖 Excalidraw 手绘风矢量图（内建 XML 文本碰撞检测）以及 **303 条次**公开权威技术文献引用。
 

@@ -78,6 +78,49 @@ class HooksTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             hooks.on_config(config)
 
+    def test_on_post_build_copies_playground(self):
+        root = Path(self.config["config_file_path"]).parent
+        rootp = root / "playground"
+        rootp.mkdir()
+        (rootp / "index.html").write_text("<html>pg</html>", encoding="utf-8")
+        (rootp / "app.js").write_text("// mod", encoding="utf-8")
+        site = root / "site"
+        workers = site / "assets" / "javascripts" / "workers"
+        workers.mkdir(parents=True)
+        (workers / "search.abc.js").write_text(
+            "x;for(i=0;i<n;i++){var s=r[i],o=this.edges[s];e=e+s+o.id}return e},y",
+            encoding="utf-8",
+        )
+        self.config["site_dir"] = str(site)
+        hooks.on_post_build(self.config)
+        self.assertEqual(
+            (site / "playground" / "index.html").read_text(encoding="utf-8"),
+            "<html>pg</html>",
+        )
+        (rootp / "index.html").write_text("<html>v2</html>", encoding="utf-8")
+        (workers / "search.abc.js").write_text(
+            "x;for(i=0;i<n;i++){var s=r[i],o=this.edges[s];e=e+s+o.id}return e},y",
+            encoding="utf-8",
+        )
+        hooks.on_post_build(self.config)
+        self.assertEqual(
+            (site / "playground" / "index.html").read_text(encoding="utf-8"),
+            "<html>v2</html>",
+        )
+
+    def test_on_post_build_without_playground_is_noop(self):
+        root = Path(self.config["config_file_path"]).parent
+        site = root / "site"
+        workers = site / "assets" / "javascripts" / "workers"
+        workers.mkdir(parents=True)
+        (workers / "search.abc.js").write_text(
+            "x;for(i=0;i<n;i++){var s=r[i],o=this.edges[s];e=e+s+o.id}return e},y",
+            encoding="utf-8",
+        )
+        self.config["site_dir"] = str(site)
+        hooks.on_post_build(self.config)
+        self.assertFalse((site / "playground").exists())
+
     def test_patch_lunr(self):
         js = "x;for(i=0;i<n;i++){var s=r[i],o=this.edges[s];e=e+s+o.id}return e},y"
         self.assertIn('e=e+s+o.id+"|"}return e', hooks._patch_lunr(js))
