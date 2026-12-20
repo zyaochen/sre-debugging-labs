@@ -1,0 +1,3805 @@
+{
+  "cases": [
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "checkout-api p99=218ms (baseline 21ms), host_cpu=34.8%, pod_cpu_avg=1.35/2.0",
+        "symptom": "宿主机与容器平均 CPU 远未打满，但高并发突发期接口 P99 周期性跳升至 218ms（10.4 倍）",
+        "time": "2026-07-04T10:15:08Z"
+      },
+      "case_id": "psi_throttling",
+      "chapter": "DBG-01",
+      "domain": "Linux系统与内核",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py psi_throttling 确定性输出；平均 CPU 监控会掩盖 100ms 周期内 86ms 的硬冻结。",
+        "series": [
+          {
+            "name": "接口 P99 延迟 (ms)",
+            "points": [
+              [
+                0,
+                19.5
+              ],
+              [
+                10,
+                19.5
+              ],
+              [
+                20,
+                19.5
+              ],
+              [
+                30,
+                185.0
+              ],
+              [
+                40,
+                191.5
+              ],
+              [
+                50,
+                198.0
+              ],
+              [
+                60,
+                204.5
+              ],
+              [
+                70,
+                211.0
+              ],
+              [
+                80,
+                217.5
+              ],
+              [
+                90,
+                21.4
+              ],
+              [
+                100,
+                21.4
+              ],
+              [
+                110,
+                21.4
+              ],
+              [
+                120,
+                21.4
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "节流周期占比 ×3 (%)",
+            "points": [
+              [
+                0,
+                12.0
+              ],
+              [
+                10,
+                12.0
+              ],
+              [
+                20,
+                12.0
+              ],
+              [
+                30,
+                174.0
+              ],
+              [
+                40,
+                178.2
+              ],
+              [
+                50,
+                182.4
+              ],
+              [
+                60,
+                186.6
+              ],
+              [
+                70,
+                190.8
+              ],
+              [
+                80,
+                195.0
+              ],
+              [
+                90,
+                9.6
+              ],
+              [
+                100,
+                9.6
+              ],
+              [
+                110,
+                9.6
+              ],
+              [
+                120,
+                9.6
+              ]
+            ],
+            "style": "dashed",
+            "tone": "blue"
+          }
+        ],
+        "subtitle": "t=30s 突发并发耗尽 100ms 配额；t=90s 放开 cpu.max（移走硬上限）后恢复 21ms",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "SLO 红线 50ms",
+            "tone": "amber",
+            "value": 50
+          },
+          {
+            "axis": "x",
+            "label": "解除 CPU limit",
+            "tone": "green",
+            "value": 90
+          }
+        ],
+        "title": "cgroups v2 CPU 节流周期占比与 P99 延迟同步跳升",
+        "type": "series_plot",
+        "x_label": "采样时间",
+        "x_unit": "s",
+        "y_label": "P99 (ms) / 节流占比折算",
+        "y_unit": "ms",
+        "zones": [
+          {
+            "label": "CFS 带宽节流窗口",
+            "tone": "red",
+            "x1": 30,
+            "x2": 90
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "JVM Young GC 停顿或 Full GC 拖高接口 P99",
+          "evidence": "jstat 显示 FGC=0，平均单次 YGC 仅 12.7ms，远不足以解释 218ms 延迟。",
+          "falsified": true
+        },
+        {
+          "claim": "下游支付/库存 RPC 变慢传导至 checkout-api",
+          "evidence": "下游 RPC P99 稳定在 8.4ms，耗时缺口全部落在 checkout-api 自身进程排队。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "16 核并发线程的容器被配了 cpu.max=200000 100000（2 核 / 100ms 周期），32 个工作线程在前 14ms 就耗尽 200ms 配额，其余 86ms 被 CFS 带宽控制整体冻结；63% 周期遭节流、PSI cpu some avg10=44.6%，在分钟级均值监控上却被平滑成 1.35 核假象。",
+        "metrics": {
+          "host_cpu_pct": 35.09,
+          "incident_p99_ms": 214.38,
+          "period_us": 100000,
+          "psi_cpu_some_avg10": 44.0,
+          "quota_us": 200000,
+          "throttled_period_pct": 61.7
+        }
+      },
+      "slug": "01-psi-cpu-throttling-ghost",
+      "snapshots": [
+        {
+          "cmd": "cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.pressure",
+          "output": "200000 100000\nnr_periods 600\nnr_throttled 370\nthrottled_usec 25308000\nsome avg10=44.0 avg60=38.20 avg300=21.40 total=91844210"
+        },
+        {
+          "cmd": "mpstat -P ALL 1 1 | head -n 4 && cat /proc/loadavg",
+          "output": "Average:     all   27.40    0.00    7.40    0.18    0.00   65.02  # busy=35.09%\nLoadavg: 11.24 10.88 9.91 3/1420 88412 (64 vCPU host)"
+        },
+        {
+          "cmd": "jstat -gcutil $(pgrep -f checkout-api) 1000 1 && curl -s localhost:9090/downstream_p99",
+          "output": "  S0     S1     E      O      M     CCS    YGC     YGCT    FGC    FGCT     GCT\n  0.00  41.20  38.10  44.80  92.10  89.40   142    1.812     0    0.000   1.812\ndownstream_rpc_p99_ms=8.4  # healthy"
+        }
+      ],
+      "title": "宿主机 CPU 仅 35% 却 P99 飙升十倍：cgroups v2 CPU 节流幽灵"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "ingest-node-08 write() stalled 7.9s every ~60s, D-state threads=96",
+        "symptom": "写日志与落盘接口每隔约 60 秒集体冻住近 8 秒，随后瞬间恢复如常",
+        "time": "2026-07-08T02:40:15Z"
+      },
+      "case_id": "dirty_writeback",
+      "chapter": "DBG-02",
+      "domain": "Linux系统与内核",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py dirty_writeback 确定性输出；大内存节点严禁沿用百分比脏页参数。",
+        "series": [
+          {
+            "name": "write() 延迟 (ms)",
+            "points": [
+              [
+                0,
+                18.0
+              ],
+              [
+                5,
+                18.0
+              ],
+              [
+                10,
+                18.0
+              ],
+              [
+                15,
+                18.0
+              ],
+              [
+                20,
+                18.0
+              ],
+              [
+                25,
+                18.0
+              ],
+              [
+                30,
+                18.0
+              ],
+              [
+                35,
+                18.0
+              ],
+              [
+                40,
+                18.0
+              ],
+              [
+                45,
+                7670.0
+              ],
+              [
+                50,
+                18.0
+              ],
+              [
+                55,
+                18.0
+              ],
+              [
+                60,
+                18.0
+              ],
+              [
+                65,
+                18.0
+              ],
+              [
+                70,
+                18.0
+              ],
+              [
+                75,
+                18.0
+              ],
+              [
+                80,
+                18.0
+              ],
+              [
+                85,
+                18.0
+              ],
+              [
+                90,
+                18.0
+              ],
+              [
+                95,
+                18.0
+              ],
+              [
+                100,
+                18.0
+              ],
+              [
+                105,
+                7670.0
+              ],
+              [
+                110,
+                18.0
+              ],
+              [
+                115,
+                18.0
+              ],
+              [
+                120,
+                18.0
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "Dirty Page Cache ×120 (GiB)",
+            "points": [
+              [
+                0,
+                1200.0
+              ],
+              [
+                5,
+                1752.0
+              ],
+              [
+                10,
+                2304.0
+              ],
+              [
+                15,
+                2856.0
+              ],
+              [
+                20,
+                3408.0
+              ],
+              [
+                25,
+                3960.0
+              ],
+              [
+                30,
+                4512.0
+              ],
+              [
+                35,
+                5064.0
+              ],
+              [
+                40,
+                5616.0
+              ],
+              [
+                45,
+                6168.0
+              ],
+              [
+                50,
+                4488.0
+              ],
+              [
+                55,
+                2808.0
+              ],
+              [
+                60,
+                1200.0
+              ],
+              [
+                65,
+                1752.0
+              ],
+              [
+                70,
+                2304.0
+              ],
+              [
+                75,
+                2856.0
+              ],
+              [
+                80,
+                3408.0
+              ],
+              [
+                85,
+                3960.0
+              ],
+              [
+                90,
+                4512.0
+              ],
+              [
+                95,
+                5064.0
+              ],
+              [
+                100,
+                5616.0
+              ],
+              [
+                105,
+                6168.0
+              ],
+              [
+                110,
+                4488.0
+              ],
+              [
+                115,
+                2808.0
+              ],
+              [
+                120,
+                1200.0
+              ]
+            ],
+            "style": "dashed",
+            "tone": "blue"
+          }
+        ],
+        "subtitle": "改用 vm.dirty_background_bytes=256MB + vm.dirty_bytes=1GB 即可把写回摊平",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "dirty_ratio 51.2GiB",
+            "tone": "amber",
+            "value": 6144
+          }
+        ],
+        "title": "大内存主机脏页攒满 51.2GiB 硬线触发周期性 8s 同步冻结",
+        "type": "series_plot",
+        "x_label": "采样时间",
+        "x_unit": "s",
+        "y_label": "写延迟 (ms) / 脏页折算",
+        "y_unit": "ms",
+        "zones": [
+          {
+            "label": "balance_dirty_pages 冻结",
+            "tone": "red",
+            "x1": 40,
+            "x2": 50
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "NVMe 盘出现坏块或过热降速导致写入卡死",
+          "evidence": "nvme smart-log 显示 critical_warning=0、media_errors=0、温度 41°C，且磁盘持续吞吐稳定在 3.2 GB/s。",
+          "falsified": true
+        },
+        {
+          "claim": "应用层全局互斥锁死锁导致 96 个线程卡死",
+          "evidence": "内核调用栈精确停在 balance_dirty_pages -> io_schedule，全部线程处于内核态 D-state 而非用户态 futex。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "256 GiB 大内存机器沿用默认 vm.dirty_ratio=20（51.2 GiB 硬阈值）与 vm.dirty_background_ratio=10（25.6 GiB）；持续 0.9 GB/s 缓冲写攒满 51.4 GiB 脏页后，所有写线程被内核强行拉进 balance_dirty_pages 同步刷盘，按 3.2 GB/s 盘速排空 25 GiB 积压正好冻住 7.9 秒。",
+        "metrics": {
+          "dirty_bg_gb": 25.6,
+          "dirty_hard_gb": 51.2,
+          "dirty_peak_gb": 51.54,
+          "host_mem_gb": 256.0,
+          "stall_duration_s": 7.67
+        }
+      },
+      "slug": "02-pagecache-dirty-writeback-stall",
+      "snapshots": [
+        {
+          "cmd": "grep -E 'Dirty:|Writeback:' /proc/meminfo && sysctl vm.dirty_background_ratio vm.dirty_ratio",
+          "output": "Dirty:          54043607 kB  # 51.54 GiB\nWriteback:      14829120 kB\nvm.dirty_background_ratio = 10\nvm.dirty_ratio = 20"
+        },
+        {
+          "cmd": "cat /proc/$(pgrep -n ingestd)/stack | head -n 6",
+          "output": "[<0>] io_schedule+0x42/0x70\n[<0>] balance_dirty_pages+0x394/0xd10\n[<0>] balance_dirty_pages_ratelimited_flags+0x1f8/0x380\n[<0>] generic_perform_write+0x142/0x220\n[<0>] ext4_buffered_write_iter+0x7c/0x110"
+        },
+        {
+          "cmd": "nvme smart-log /dev/nvme0n1 | grep -E 'critical_warning|media_errors|temperature'",
+          "output": "critical_warning                    : 0\ntemperature                         : 41 C\nmedia_errors                        : 0"
+        }
+      ],
+      "title": "业务周期性冻住 8 秒：Page Cache 脏页硬阈值触发同步写回阻塞"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "node-edge-19 OOM-killer invoked (killed worker pid=29411), sum(RSS)=36.2GiB / 128GiB",
+        "symptom": "节点上所有业务进程 RSS 合计仅 36.2 GiB，却在第 14 天连续触发 OOM Killer 杀进程",
+        "time": "2026-07-11T04:08:52Z"
+      },
+      "case_id": "slab_dentry_oom",
+      "chapter": "DBG-03",
+      "domain": "Linux系统与内核",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py slab_dentry_oom 确定性输出；仅盯进程 RSS 永远看不到内核 Slab 泄漏。",
+        "series": [
+          {
+            "name": "内核 Slab 总占用 (GiB)",
+            "points": [
+              [
+                0,
+                4.2
+              ],
+              [
+                1,
+                9.6
+              ],
+              [
+                2,
+                15.0
+              ],
+              [
+                3,
+                20.3
+              ],
+              [
+                4,
+                25.7
+              ],
+              [
+                5,
+                31.1
+              ],
+              [
+                6,
+                36.5
+              ],
+              [
+                7,
+                41.9
+              ],
+              [
+                8,
+                47.2
+              ],
+              [
+                9,
+                52.6
+              ],
+              [
+                10,
+                58.0
+              ],
+              [
+                11,
+                63.4
+              ],
+              [
+                12,
+                68.8
+              ],
+              [
+                13,
+                74.1
+              ],
+              [
+                14,
+                11.4
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "全部用户进程 RSS 合计 (GiB)",
+            "points": [
+              [
+                0,
+                35.8
+              ],
+              [
+                1,
+                36.2
+              ],
+              [
+                2,
+                36.6
+              ],
+              [
+                3,
+                35.8
+              ],
+              [
+                4,
+                36.2
+              ],
+              [
+                5,
+                36.6
+              ],
+              [
+                6,
+                35.8
+              ],
+              [
+                7,
+                36.2
+              ],
+              [
+                8,
+                36.6
+              ],
+              [
+                9,
+                35.8
+              ],
+              [
+                10,
+                36.2
+              ],
+              [
+                11,
+                36.6
+              ],
+              [
+                12,
+                35.8
+              ],
+              [
+                13,
+                36.2
+              ],
+              [
+                14,
+                36.6
+              ]
+            ],
+            "style": "dashed",
+            "tone": "blue"
+          }
+        ],
+        "subtitle": "Day 14 触发 OOM；修复客户端路径探测并限制负 dentry 后 Slab 回落至 11.4GiB",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "可用内存枯竭线",
+            "tone": "amber",
+            "value": 80
+          }
+        ],
+        "title": "14 天内进程 RSS 平稳而 dentry Slab 悄悄吞噬 79GiB 触发 OOM",
+        "type": "series_plot",
+        "x_label": "节点运行天数",
+        "x_unit": "day",
+        "y_label": "内存占用",
+        "y_unit": "GiB",
+        "zones": [
+          {
+            "label": "OOM 击杀窗口",
+            "tone": "red",
+            "x1": 12,
+            "x2": 14
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "被杀掉的 Java 业务进程存在堆外内存或堆泄漏",
+          "evidence": "全机进程 anon-rss 合计稳定在 36.2 GiB 达两周，Java 进程仅因 oom_score 最高充当替罪羊。",
+          "falsified": true
+        },
+        {
+          "claim": "dentry 计入 SReclaimable 说明内核随时能自动回收，绝不会引发 OOM",
+          "evidence": "dentry 缓存自带 SLAB_RECLAIM_ACCOUNT 因而全额记在 SReclaimable，但被活跃目录树引用与 cgroup v1 僵尸 memcg 钉住的负缓存对象无法在内存压力下释放，MemAvailable 跌至 1.1 GiB 触发全局 OOM。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "高频 HTTPS 客户端在旧版 libcurl/NSS 下为每次连接探测随机不存在路径产生负 dentry，叠加目录树引用与 cgroup v1 僵尸 memcg 钉住，14 天累积 3.62 亿条 dentry 对象吃掉 79.4 GiB Slab（其中 ~68 GiB 记在 SReclaimable 却无法释放，另 ~11 GiB SUnreclaim），挤压可用页至 1.1 GiB 触发全局 OOM Killer。",
+        "metrics": {
+          "dentry_cache_gb": 66.81,
+          "host_mem_gb": 128.0,
+          "process_rss_gb": 36.2,
+          "slab_total_gb": 79.84,
+          "unreclaimable_slab_gb": 13.03
+        }
+      },
+      "slug": "03-slab-oom-dentry-leak",
+      "snapshots": [
+        {
+          "cmd": "grep -E 'MemTotal|MemAvailable|Slab|SReclaimable|SUnreclaim' /proc/meminfo",
+          "output": "MemTotal:       134217728 kB\nMemAvailable:     1184200 kB\nSlab:           83718307 kB\nSReclaimable:   70055362 kB  # dentry is SLAB_RECLAIM_ACCOUNT but pinned by active refs/dying memcgs\nSUnreclaim:     13662945 kB"
+        },
+        {
+          "cmd": "slabtop -o -s c | head -n 6",
+          "output": "  OBJS ACTIVE  USE OBJ SIZE  SLABS OBJ/SLAB CACHE SIZE NAME\n362410000 362408120 99% 0.19K 17257619 21  68413M dentry\n 4812000  4801020  99% 0.50K   601500  8   2406M kmalloc-512\n 3210000  3209800  99% 0.25K   200625 16    802M kernfs_node_cache"
+        },
+        {
+          "cmd": "dmesg | grep -E 'Out of memory|Killed process|slab_reclaimable' | tail -n 3",
+          "output": "Node 0 active_anon:18420100kB slab_reclaimable:70055362kB slab_unreclaimable:13662945kB\nOut of memory: Killed process 29411 (java) total-vm:24120000kB, anon-rss:14210000kB\n# curl/NSS HTTPS client opened unique nonexistent /etc/pki/nssdb/* paths per request"
+        }
+      ],
+      "title": "进程 RSS 正常却反复触发节点 OOM：dentry Slab 泄漏与内核内存孤岛"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "gateway-nat-04 connect_p99=3012ms (1s+2s SYN retry), backend_error_rate=0%",
+        "symptom": "晚高峰 1.2% 的请求恰好延迟 1s 或 3s（TCP SYN 重传阶梯），后端应用日志完全干净",
+        "time": "2026-07-16T19:42:11Z"
+      },
+      "case_id": "conntrack_snat_drop",
+      "chapter": "DBG-04",
+      "domain": "网络与边界",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py conntrack_snat_drop 确定性输出；后端零日志的 1s/3s 延迟必先查 conntrack -S。",
+        "series": [
+          {
+            "name": "nf_conntrack_count (k)",
+            "points": [
+              [
+                0,
+                140.0
+              ],
+              [
+                5,
+                159.0
+              ],
+              [
+                10,
+                178.0
+              ],
+              [
+                15,
+                197.0
+              ],
+              [
+                20,
+                216.0
+              ],
+              [
+                25,
+                235.0
+              ],
+              [
+                30,
+                254.0
+              ],
+              [
+                35,
+                262.1
+              ],
+              [
+                40,
+                262.1
+              ],
+              [
+                45,
+                262.1
+              ],
+              [
+                50,
+                222.1
+              ],
+              [
+                55,
+                182.1
+              ],
+              [
+                60,
+                142.1
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "insert_failed 丢包率 (折算)",
+            "points": [
+              [
+                0,
+                0.0
+              ],
+              [
+                5,
+                0.0
+              ],
+              [
+                10,
+                0.0
+              ],
+              [
+                15,
+                0.0
+              ],
+              [
+                20,
+                0.0
+              ],
+              [
+                25,
+                0.0
+              ],
+              [
+                30,
+                0.0
+              ],
+              [
+                35,
+                227.2
+              ],
+              [
+                40,
+                227.2
+              ],
+              [
+                45,
+                227.2
+              ],
+              [
+                50,
+                0.0
+              ],
+              [
+                55,
+                0.0
+              ],
+              [
+                60,
+                0.0
+              ]
+            ],
+            "style": "dashed",
+            "tone": "amber"
+          }
+        ],
+        "subtitle": "t=45min 扩容 conntrack_max=1048576 + buckets=262144 并缩短 TIME_WAIT 超时后丢包归零",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "nf_conntrack_max 262k",
+            "tone": "amber",
+            "value": 262.1
+          }
+        ],
+        "title": "nf_conntrack 撞上 262k 上限后 insert_failed 丢包激增",
+        "type": "series_plot",
+        "x_label": "晚高峰采样时间",
+        "x_unit": "min",
+        "y_label": "连接跟踪条目 (k) / 丢包折算",
+        "y_unit": "k",
+        "zones": [
+          {
+            "label": "表满静默丢 SYN",
+            "tone": "red",
+            "x1": 30,
+            "x2": 45
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "后端服务偶发重启或监听队列 listen backlog 溢出",
+          "evidence": "后端 ListenOverflows=0 且零重启；SYN 包在宿主机进入 Netfilter conntrack 查表阶段即被静默丢弃，根本未到达后端网卡。",
+          "falsified": true
+        },
+        {
+          "claim": "云安全组或防火墙规则误封部分来源 IP",
+          "evidence": "同一源 IP 的重传 SYN 在 1s/3s 后成功建连，证明非 ACL 拒绝，而是表满与 SNAT 冲突的随机 insert_failed 丢包。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "短连接网关节点保留了 262,144 上限且哈希桶仅 16,384（平均链长 16），叠加默认 120s TIME_WAIT conntrack 老化；晚高峰 2800/s 新建短连接撑满整张表，累计 18,420 次 insert_failed 静默丢弃首包 SYN，精确制造 Linux TCP 1s + 2s = 3s 建连尖峰。",
+        "metrics": {
+          "conntrack_count": 262053,
+          "conntrack_max": 262144,
+          "fill_ratio_pct": 99.97,
+          "insert_failed": 17895,
+          "syn_retry_stall_s": 3.0
+        }
+      },
+      "slug": "04-conntrack-table-snat-drop",
+      "snapshots": [
+        {
+          "cmd": "sysctl net.netfilter.nf_conntrack_count net.netfilter.nf_conntrack_max net.netfilter.nf_conntrack_buckets",
+          "output": "net.netfilter.nf_conntrack_count = 262053\nnet.netfilter.nf_conntrack_max = 262144\nnet.netfilter.nf_conntrack_buckets = 16384  # avg chain len=16!"
+        },
+        {
+          "cmd": "conntrack -S && dmesg -T | grep 'table full' | tail -n 2",
+          "output": "cpu=0 found=912041 invalid=12 insert=482101 insert_failed=17895 drop=17895 early_drop=0\n[Thu Jul 16 19:42:09 2026] nf_conntrack: nf_conntrack: table full, dropping packet\n[Thu Jul 16 19:42:10 2026] nf_conntrack: nf_conntrack: table full, dropping packet"
+        },
+        {
+          "cmd": "tcpdump -nn -i eth0 'tcp[tcpflags] & tcp-syn != 0' -c 3",
+          "output": "19:42:10.001 IP 10.20.1.8.51422 > 10.20.9.40.8080: Flags [S], seq 1001\n19:42:11.012 IP 10.20.1.8.51422 > 10.20.9.40.8080: Flags [S], seq 1001  # +1.01s RTO\n19:42:13.028 IP 10.20.1.8.51422 > 10.20.9.40.8080: Flags [S], seq 1001  # +2.01s RTO"
+        }
+      ],
+      "title": "偶发 3 秒建连超时且后端零日志：nf_conntrack 表满与哈希桶冲突丢 SYN"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "cross-az grpc payload>1400B timeout=98.6%, healthcheck(/healthz 64B)=100% OK",
+        "symptom": "TCP 握手与 /healthz 小包全绿，但凡返回体大于 1.4 KB 的 RPC 全部卡到 15 秒超时",
+        "time": "2026-07-21T13:05:40Z"
+      },
+      "case_id": "pmtu_blackhole",
+      "chapter": "DBG-05",
+      "domain": "网络与边界",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py pmtu_blackhole 确定性输出；小包探活全绿恰是 PMTU 黑洞最典型特征。",
+        "series": [
+          {
+            "name": "RPC 成功率 (%)",
+            "points": [
+              [
+                128,
+                100.0
+              ],
+              [
+                256,
+                100.0
+              ],
+              [
+                512,
+                100.0
+              ],
+              [
+                1024,
+                100.0
+              ],
+              [
+                1360,
+                100.0
+              ],
+              [
+                1392,
+                100.0
+              ],
+              [
+                1420,
+                1.4
+              ],
+              [
+                1450,
+                1.4
+              ],
+              [
+                1500,
+                1.4
+              ],
+              [
+                2048,
+                1.4
+              ]
+            ],
+            "tone": "green"
+          },
+          {
+            "name": "P99 延迟 / 150 (ms)",
+            "points": [
+              [
+                128,
+                0.0
+              ],
+              [
+                256,
+                0.0
+              ],
+              [
+                512,
+                0.0
+              ],
+              [
+                1024,
+                0.0
+              ],
+              [
+                1360,
+                0.0
+              ],
+              [
+                1392,
+                0.0
+              ],
+              [
+                1420,
+                100.0
+              ],
+              [
+                1450,
+                100.0
+              ],
+              [
+                1500,
+                100.0
+              ],
+              [
+                2048,
+                100.0
+              ]
+            ],
+            "style": "dashed",
+            "tone": "red"
+          }
+        ],
+        "subtitle": "ICMP Type 3 Code 4 被拦截导致 PMTU 发现失效；放行 ICMP + MSS Clamp 1360 后恢复",
+        "thresholds": [
+          {
+            "axis": "x",
+            "label": "隧道 MTU 1420B",
+            "tone": "amber",
+            "value": 1420
+          }
+        ],
+        "title": "跨越 1420B 隧道 MTU 边界后的成功率断崖与超时阶跃",
+        "type": "series_plot",
+        "x_label": "报文负载尺寸",
+        "x_unit": "B",
+        "y_label": "成功率 (%) / 延迟折算",
+        "y_unit": "%",
+        "zones": [
+          {
+            "label": "PMTU 黑洞区",
+            "tone": "red",
+            "x1": 1420,
+            "x2": 2048
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "跨可用区专线带宽打满引发 TCP 拥塞窗口退化",
+          "evidence": "RTT 稳定在 1.9ms 且 1392B 以内数据包 0% 丢包；丢包仅在载荷跨越 1420B 阶梯时从 0% 突变至 98.6%。",
+          "falsified": true
+        },
+        {
+          "claim": "对端 gRPC 服务端序列化大响应体时 CPU 卡死",
+          "evidence": "ss -tin 显示 Send-Q 积压 48,120 字节且 mss=1448 连续重传 6 次，数据包根本未跨过中间 1420B 封装隧道。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "跨区新建 WireGuard/VXLAN 隧道将路径真实 MTU 收窄至 1420B，但边界防火墙一刀切拦截了全部 ICMP（含 Type 3 Code 4 Fragmentation Needed）；发送端保持 mss=1448 且 tcp_mtu_probing=0，所有带 DF 位的大包全部沉入黑洞，而小包握手与健康检查完全畅通。",
+        "metrics": {
+          "host_mtu": 1500,
+          "icmp_frag_needed_rx": 0,
+          "large_rpc_fail_pct": 98.74,
+          "small_pkt_success_pct": 100.0,
+          "tunnel_mtu": 1420
+        }
+      },
+      "slug": "05-pmtu-blackhole-ecn-stall",
+      "snapshots": [
+        {
+          "cmd": "ping -M do -s 1392 -c 2 10.64.2.15 && ping -M do -s 1420 -c 2 10.64.2.15",
+          "output": "1400 bytes from 10.64.2.15: icmp_seq=1 ttl=58 time=1.84 ms  # 1392+28=1420B OK\n--- 10.64.2.15 ping statistics (size=1420, total=1448B) ---\n2 packets transmitted, 0 received, 100% packet loss"
+        },
+        {
+          "cmd": "ss -tin dst 10.64.2.15 | head -n 4 && sysctl net.ipv4.tcp_mtu_probing",
+          "output": "ESTAB  0  48120  10.32.1.9:44812  10.64.2.15:8443\n  cubic wscale:7,7 rto:6400 rtt:1.9/0.2 mss:1448 pmtu:1500 cwnd:10 retrans:5/5\nnet.ipv4.tcp_mtu_probing = 0"
+        },
+        {
+          "cmd": "nstat -az TcpExtTCPMTUPFail IcmpInDestUnreachs IcmpMsgInType3",
+          "output": "IcmpInDestUnreachs              0\nIcmpMsgInType3                  0\nTcpExtTCPMTUPFail               0"
+        }
+      ],
+      "title": "小包探活全绿、大包 RPC 批量挂死：跨隧道 PMTU 黑洞与 ICMP 拦截"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "order-svc DNS p99=5014ms, connect() EADDRNOTAVAIL=284/min, CoreDNS cpu=24%",
+        "symptom": "高频调用外部域名时偶发精准 5000ms DNS 超时，同时伴随 EADDRNOTAVAIL 建连失败",
+        "time": "2026-07-26T15:11:29Z"
+      },
+      "case_id": "dns_ndots_ports",
+      "chapter": "DBG-06",
+      "domain": "网络与边界",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py dns_ndots_ports 确定性输出；精准 5000ms 延迟阶梯指向 UDP 丢包重试。",
+        "series": [
+          {
+            "name": "实际发包 DNS QPS (k)",
+            "points": [
+              [
+                0,
+                12.0
+              ],
+              [
+                5,
+                12.0
+              ],
+              [
+                10,
+                12.0
+              ],
+              [
+                15,
+                12.0
+              ],
+              [
+                20,
+                12.0
+              ],
+              [
+                25,
+                12.0
+              ],
+              [
+                30,
+                12.0
+              ],
+              [
+                35,
+                12.0
+              ],
+              [
+                40,
+                12.0
+              ],
+              [
+                45,
+                2.4
+              ],
+              [
+                50,
+                2.4
+              ],
+              [
+                55,
+                2.4
+              ],
+              [
+                60,
+                2.4
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "5s DNS 超时占比 ×2.5 (%)",
+            "points": [
+              [
+                0,
+                9.5
+              ],
+              [
+                5,
+                11.25
+              ],
+              [
+                10,
+                9.5
+              ],
+              [
+                15,
+                11.25
+              ],
+              [
+                20,
+                9.5
+              ],
+              [
+                25,
+                11.25
+              ],
+              [
+                30,
+                9.5
+              ],
+              [
+                35,
+                11.25
+              ],
+              [
+                40,
+                9.5
+              ],
+              [
+                45,
+                0.03
+              ],
+              [
+                50,
+                0.03
+              ],
+              [
+                55,
+                0.03
+              ],
+              [
+                60,
+                0.03
+              ]
+            ],
+            "style": "dashed",
+            "tone": "amber"
+          }
+        ],
+        "subtitle": "t=45min 切至 ndots:2 + NodeLocal DNSCache(TCP) + 长连接复用后 5s 尖刺消失",
+        "thresholds": [
+          {
+            "axis": "x",
+            "label": "切 ndots:2 + NodeLocal",
+            "tone": "green",
+            "value": 45
+          }
+        ],
+        "title": "ndots:5 10 倍查询放大与 NodeLocal DNSCache 上线后的对比",
+        "type": "series_plot",
+        "x_label": "观测时间",
+        "x_unit": "min",
+        "y_label": "DNS QPS (k) / 超时占比折算",
+        "y_unit": "k",
+        "zones": [
+          {
+            "label": "ndots:5 + UDP DNAT 竞态期",
+            "tone": "red",
+            "x1": 0,
+            "x2": 45
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "CoreDNS 集群 CPU 打满导致解析排队 5 秒",
+          "evidence": "CoreDNS 单副本仅用 190m CPU（24%），单次直连 dig 仅 2ms；5000ms 是 glibc resolv 默认超时重传阈值。",
+          "falsified": true
+        },
+        {
+          "claim": "上游外部权威 DNS 间歇性丢包",
+          "evidence": "conntrack -S 记录了 412 次 UDP insert_failed 与 1920 次 clash_resolve，A 与 AAAA 并发从同一源端口经 kube-proxy DNAT 撞表后在宿主机本机被丢弃。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "外部域名 api.stripe.com 含 2 个点小于 ndots:5，每个解析被放大为 5 轮搜索 × (A+AAAA)=10 次 UDP 查询（1,200→12,000 QPS）；并发 A/AAAA 共用源端口撞上内核 UDP conntrack DNAT 竞态丢包触发 5000ms 重试，同时无连接池短连接占满 28,190/28,232 临时端口报 EADDRNOTAVAIL。",
+        "metrics": {
+          "amplification_factor": 10,
+          "amplified_dns_qps": 12000,
+          "ephemeral_port_util_pct": 99.85,
+          "logical_dns_qps": 1200,
+          "udp_conntrack_drops": 415
+        }
+      },
+      "slug": "06-dns-ndots-port-exhaustion",
+      "snapshots": [
+        {
+          "cmd": "cat /etc/resolv.conf && sysctl net.ipv4.ip_local_port_range",
+          "output": "nameserver 10.96.0.10\nsearch prod.svc.cluster.local svc.cluster.local cluster.local corp.internal\noptions ndots:5\nnet.ipv4.ip_local_port_range = 32768\t60999"
+        },
+        {
+          "cmd": "conntrack -S | grep -E 'insert_failed|clash_resolve' && ss -s | grep -E 'TCP:|UDP:'",
+          "output": "cpu=3 insert_failed=415 drop=415 clash_resolve=1920\nTCP:   28190 (estab 1420, closed 26710, timewait 26680)\nUDP:   412"
+        },
+        {
+          "cmd": "kubectl -n kube-system top pod -l k8s-app=kube-dns && dig +stats api.stripe.com | grep 'Query time'",
+          "output": "coredns-7c9f-a1   192m   64Mi   # 24% of 800m limit\ncoredns-7c9f-b2   188m   62Mi\n;; Query time: 2 msec"
+        }
+      ],
+      "title": "偶发 5 秒 DNS 卡顿与 EADDRNOTAVAIL：ndots:5 放大叠加 UDP conntrack 源端口竞态"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "pricing-jvm p999=1840ms, G1 GC pause=16.4ms, threads_stopped=1840ms",
+        "symptom": "Prometheus 面板上 JVM GC 停顿不到 20ms，但所有业务线程周期性一起停摆 1.84 秒",
+        "time": "2026-07-31T08:52:14Z"
+      },
+      "case_id": "jvm_ttsp_freeze",
+      "chapter": "DBG-07",
+      "domain": "语言运行时",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py jvm_ttsp_freeze 确定性输出；开启 -XX:+UseCountedLoopSafepoints 或改 long 循环后 TTSP 降至 0.8ms。",
+        "series": [
+          {
+            "name": "应用真实全局冻结 (ms)",
+            "points": [
+              [
+                0,
+                18.0
+              ],
+              [
+                10,
+                18.0
+              ],
+              [
+                20,
+                18.0
+              ],
+              [
+                30,
+                18.0
+              ],
+              [
+                40,
+                1850.6
+              ],
+              [
+                50,
+                18.0
+              ],
+              [
+                60,
+                18.0
+              ],
+              [
+                70,
+                18.0
+              ],
+              [
+                80,
+                18.0
+              ],
+              [
+                90,
+                1850.6
+              ],
+              [
+                100,
+                18.0
+              ],
+              [
+                110,
+                18.0
+              ],
+              [
+                120,
+                18.0
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "GC 日志 At-Safepoint 耗时 (ms)",
+            "points": [
+              [
+                0,
+                11.2
+              ],
+              [
+                10,
+                11.2
+              ],
+              [
+                20,
+                11.2
+              ],
+              [
+                30,
+                11.2
+              ],
+              [
+                40,
+                16.4
+              ],
+              [
+                50,
+                11.2
+              ],
+              [
+                60,
+                11.2
+              ],
+              [
+                70,
+                11.2
+              ],
+              [
+                80,
+                11.2
+              ],
+              [
+                90,
+                16.4
+              ],
+              [
+                100,
+                11.2
+              ],
+              [
+                110,
+                11.2
+              ],
+              [
+                120,
+                11.2
+              ]
+            ],
+            "style": "dashed",
+            "tone": "green"
+          }
+        ],
+        "subtitle": "t=40s 与 t=90s 两次安全点同步中 99.1% 的冻结耗时藏在 Reaching safepoint",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "停顿红线 100ms",
+            "tone": "amber",
+            "value": 100
+          }
+        ],
+        "title": "GC 面板 16ms 假象下的 1824ms Time-To-Safepoint 停摆",
+        "type": "series_plot",
+        "x_label": "观测时间",
+        "x_unit": "s",
+        "y_label": "线程停摆耗时",
+        "y_unit": "ms",
+        "zones": [
+          {
+            "label": "TTSP 1.82s 等单线程",
+            "tone": "red",
+            "x1": 35,
+            "x2": 45
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "G1 Mixed GC 晋升失败触发大对象回收停顿",
+          "evidence": "GC 日志显示 At safepoint 实际回收仅 16.4ms，且无 Evacuation Failure 或 Full GC。",
+          "falsified": true
+        },
+        {
+          "claim": "宿主机磁盘满导致写 gc.log 阻塞 JVM",
+          "evidence": "gc.log 所在磁盘 iowait < 0.2%；SafepointTimeout 直接点名 batch-scorer-3 线程卡在 C2 编译的 int 计数循环里迟迟不进安全点。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "后台打分线程执行 2 亿次 int 计数循环，HotSpot C2 编译器在 -XX:-UseCountedLoopSafepoints 下为了优化省略了循环回边安全点轮询；当任意线程申请 GC 安全点时，其余 255 个业务线程已全部挂起干等该单线程跑完循环，制造 1824ms TTSP 全局冻屏，而传统 GC 停顿指标只统计 At safepoint 的 16.4ms。",
+        "metrics": {
+          "gc_at_safepoint_ms": 16.4,
+          "total_app_freeze_ms": 1850.6,
+          "ttsp_ms": 1834.17,
+          "ttsp_share_pct": 99.1
+        }
+      },
+      "slug": "07-jvm-safepoint-ttsp-freeze",
+      "snapshots": [
+        {
+          "cmd": "grep -E 'Safepoint|Pause Young' /var/log/pricing/gc.log | tail -n 4",
+          "output": "[2026-07-31T08:52:12.104] GC(412) Pause Young (Normal) (G1 Evacuation Pause) 16.4ms\n[2026-07-31T08:52:12.105] Safepoint \"G1CollectForAllocation\", Time since last: 48120ms, Reaching safepoint: 1834170000ns, Cleanup: 412000ns, At safepoint: 16400000ns, Total: 1850600000ns"
+        },
+        {
+          "cmd": "grep 'safepoint_timeout' /var/log/pricing/gc.log | head -n 3",
+          "output": "# SafepointSynchronize::begin: Timeout detected (1000ms)\n# Thread \"batch-scorer-3\" (tid=0x7f8a12) still running after 1834ms\n  at com.pricing.MatrixScorer.dotProductIntLoop(MatrixScorer.java:142) [C2 counted int loop]"
+        },
+        {
+          "cmd": "jcmd $(pgrep -f pricing) VM.flags | tr ' ' '\\n' | grep -E 'UseG1GC|UseCountedLoopSafepoints|SafepointTimeout'",
+          "output": "-XX:+UseG1GC\n-XX:-UseCountedLoopSafepoints\n-XX:+SafepointTimeout"
+        }
+      ],
+      "title": "GC 停顿不到 20ms 却全局冻住 1.8 秒：JVM Time-To-Safepoint 计数循环陷阱"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "feed-router goroutines=184.2k, heap_inuse=+1.8GiB/10h, p999=1420ms",
+        "symptom": "Go 服务运行 10 小时后内存持续缓涨，第 8 小时起 P999 突然从 28ms 断崖恶化至 1.42s",
+        "time": "2026-08-04T20:18:03Z"
+      },
+      "case_id": "go_mutex_starve",
+      "chapter": "DBG-08",
+      "domain": "语言运行时",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py go_mutex_starve 确定性输出；泄漏 goroutine 会经 GC 扫描间接引爆热点锁饥饿。",
+        "series": [
+          {
+            "name": "接口 P999 延迟 (ms)",
+            "points": [
+              [
+                0,
+                14.0
+              ],
+              [
+                1,
+                18.8
+              ],
+              [
+                2,
+                40.2
+              ],
+              [
+                3,
+                84.8
+              ],
+              [
+                4,
+                157.3
+              ],
+              [
+                5,
+                261.6
+              ],
+              [
+                6,
+                401.0
+              ],
+              [
+                7,
+                578.6
+              ],
+              [
+                8,
+                797.1
+              ],
+              [
+                9,
+                1059.0
+              ],
+              [
+                10,
+                1366.8
+              ],
+              [
+                11,
+                16.2
+              ],
+              [
+                12,
+                16.2
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "活跃 Goroutine (k)",
+            "points": [
+              [
+                0,
+                2.4
+              ],
+              [
+                1,
+                20.6
+              ],
+              [
+                2,
+                38.8
+              ],
+              [
+                3,
+                57.0
+              ],
+              [
+                4,
+                75.2
+              ],
+              [
+                5,
+                93.4
+              ],
+              [
+                6,
+                111.6
+              ],
+              [
+                7,
+                129.8
+              ],
+              [
+                8,
+                148.0
+              ],
+              [
+                9,
+                166.2
+              ],
+              [
+                10,
+                184.4
+              ],
+              [
+                11,
+                3.1
+              ],
+              [
+                12,
+                3.1
+              ]
+            ],
+            "style": "dashed",
+            "tone": "blue"
+          }
+        ],
+        "subtitle": "t=11h 修复 ctx.Done() 退出路径并改分片 atomic.Pointer 读锁后恢复 16ms",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "P999 红线 200ms",
+            "tone": "amber",
+            "value": 200
+          }
+        ],
+        "title": "Goroutine 线性泄漏在第 8 小时引爆 Mutex 饥饿与 P999 断崖",
+        "type": "series_plot",
+        "x_label": "进程运行时长",
+        "x_unit": "h",
+        "y_label": "P999 (ms) / Goroutine (×1k)",
+        "y_unit": "ms",
+        "zones": [
+          {
+            "label": "Mutex 饥饿雪崩期",
+            "tone": "red",
+            "x1": 7,
+            "x2": 11
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "下游推荐服务慢导致请求堆积拉高 goroutine 数",
+          "evidence": "97.4%（179,410 个）goroutine 阻塞在内部 Watcher.subscribe 无缓冲 channel 写入，而非网络 IO；下游 RTT 保持 6.5ms。",
+          "falsified": true
+        },
+        {
+          "claim": "单核 CPU 算力不足导致 runqueue 排队",
+          "evidence": "18 万存活 goroutine 栈每次 GC 扫描拉长 STW 标记与辅助 GC，令热点全局锁等待跨过 1ms 进入 sync.Mutex 饥饿 FIFO 移交模式，吞吐断崖下跌。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "订阅退出时忘记关闭/select ctx.Done() 导致 17.9 万个无缓冲 channel 写 goroutine 永久泄漏；庞大的存活栈拖慢 Go 并发标记扫描并抬高全局 Registry 锁持有时间，锁等待越过 1ms 触发 sync.Mutex 饥饿模式（FIFO 逐个移交），将 16 核并发退化为串行排队。",
+        "metrics": {
+          "incident_p999_ms": 1400.83,
+          "leaked_goroutines": 185227,
+          "mutex_wait_p99_ms": 818.0,
+          "sched_runqueue": 942
+        }
+      },
+      "slug": "08-go-goroutine-leak-mutex-starve",
+      "snapshots": [
+        {
+          "cmd": "go tool pprof -top -nodecount=4 http://127.0.0.1:6060/debug/pprof/goroutine",
+          "output": "Showing top 4 nodes out of 48 (total=185227 goroutines)\n  179410  97.4%  runtime.gopark -> feed/cache.(*Watcher).subscribe (unbuffered ch send, ctx ignored)\n    3812   2.1%  sync.(*Mutex).lockSlow -> feed/router.(*Registry).Lookup\n     620   0.3%  net/http.(*conn).serve"
+        },
+        {
+          "cmd": "go tool pprof -top -nodecount=3 http://127.0.0.1:6060/debug/pprof/mutex",
+          "output": "Showing nodes accounting for 94.8% of total mutex delay (142.8s/min)\n  135.4s  94.8%  sync.(*Mutex).Unlock -> feed/router.(*Registry).Lookup (global RWMutex held across GC scan)"
+        },
+        {
+          "cmd": "GODEBUG=schedtrace=1000 snippet",
+          "output": "SCHED 36000ms: gomaxprocs=16 idleprocs=0 threads=48 runqueue=942 [61 58 64 59 ...]\nmutex_wait_p99_ms=818.0  # starvation mode (>1ms wait) triggered continuously"
+        }
+      ],
+      "title": "内存缓涨与 P999 断崖：Go Goroutine 泄漏叠加 sync.Mutex 饥饿模式"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "bff-gateway 504=42.6% for 20m after downstream recovered, downstream_err=0.1%",
+        "symptom": "下游短暂抖动 6 分钟并已完全恢复，但 BFF 网关对新老请求持续返回 42.6% 的 504 超时",
+        "time": "2026-08-09T11:28:44Z"
+      },
+      "case_id": "http2_hol_zombie",
+      "chapter": "DBG-09",
+      "domain": "语言运行时",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py http2_hol_zombie 确定性输出；L4 VIP + 无探活 HTTP/2 单连接是自愈杀手。",
+        "series": [
+          {
+            "name": "上游 BFF 504 率 (%)",
+            "points": [
+              [
+                0,
+                0.1
+              ],
+              [
+                3,
+                0.1
+              ],
+              [
+                6,
+                38.0
+              ],
+              [
+                9,
+                38.0
+              ],
+              [
+                12,
+                42.6
+              ],
+              [
+                15,
+                42.6
+              ],
+              [
+                18,
+                42.6
+              ],
+              [
+                21,
+                42.6
+              ],
+              [
+                24,
+                42.6
+              ],
+              [
+                27,
+                42.6
+              ],
+              [
+                30,
+                42.6
+              ],
+              [
+                33,
+                0.15
+              ],
+              [
+                36,
+                0.15
+              ],
+              [
+                39,
+                0.15
+              ],
+              [
+                42,
+                0.15
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "下游真实错误率 (%)",
+            "points": [
+              [
+                0,
+                0.1
+              ],
+              [
+                3,
+                0.1
+              ],
+              [
+                6,
+                35.0
+              ],
+              [
+                9,
+                35.0
+              ],
+              [
+                12,
+                35.0
+              ],
+              [
+                15,
+                0.1
+              ],
+              [
+                18,
+                0.1
+              ],
+              [
+                21,
+                0.1
+              ],
+              [
+                24,
+                0.1
+              ],
+              [
+                27,
+                0.1
+              ],
+              [
+                30,
+                0.1
+              ],
+              [
+                33,
+                0.1
+              ],
+              [
+                36,
+                0.1
+              ],
+              [
+                39,
+                0.1
+              ],
+              [
+                42,
+                0.1
+              ]
+            ],
+            "style": "dashed",
+            "tone": "green"
+          }
+        ],
+        "subtitle": "t=12min 下游完全恢复；t=33min 强制回收连接并启用 HTTP/2 PING+MaxConnAge 后立刻归零",
+        "thresholds": [
+          {
+            "axis": "x",
+            "label": "下游恢复",
+            "tone": "blue",
+            "value": 12
+          },
+          {
+            "axis": "x",
+            "label": "强制重建 H2 连接池",
+            "tone": "green",
+            "value": 33
+          }
+        ],
+        "title": "下游恢复后 HTTP/2 僵尸单连接令上游 504 滞留 20 分钟",
+        "type": "series_plot",
+        "x_label": "故障演化时间",
+        "x_unit": "min",
+        "y_label": "错误率",
+        "y_unit": "%",
+        "zones": [
+          {
+            "label": "下游已好但连接僵死",
+            "tone": "red",
+            "x1": 12,
+            "x2": 33
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "下游服务尚未真正恢复，仍在内部超时",
+          "evidence": "直连下游 VIP 新建连接仅 8ms 返回 200，下游整体错误率已跌回 0.1%。",
+          "falsified": true
+        },
+        {
+          "claim": "服务端负载均衡器权重配置未切回新扩容 Pod",
+          "evidence": "L4 负载均衡只对新 TCP 连接做调度；BFF 复用着抖动期钉在受损旧后端上的唯一 1 条 HTTP/2 长连接，新扩容的 12 个健康 Pod 零流量。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "HTTP/2 客户端通过 L4 VIP 仅维护 1 条多路复用 TCP 连接，且未配置 ReadIdleTimeout/PING 健康探测与最大连接寿命；下游闪断后该单条 TCP 连接陷入 cwnd=2、3.8% 丢包与 100/100 僵尸流打满（1184s 未释放），TCP 队头阻塞把所有新请求一并拖死在 504，无法自动重连迁移至新 Pod。",
+        "metrics": {
+          "active_tcp_conns": 1,
+          "downstream_err_pct": 0.1,
+          "oldest_stream_age_s": 1184,
+          "saturated_streams": 100,
+          "upstream_504_pct": 42.96
+        }
+      },
+      "slug": "09-http2-pool-hol-zombie",
+      "snapshots": [
+        {
+          "cmd": "ss -tinp dst 10.42.18.22:8443",
+          "output": "ESTAB  0  196420  10.42.3.11:50184  10.42.18.22:8443  users:((\"bff\",pid=8192,fd=47))\n  cubic rto:6400 rtt:480.2/210.4 cwnd:2 bytes_retrans:184210 (loss=3.66%) snd_wnd:0"
+        },
+        {
+          "cmd": "curl -s localhost:9102/h2_pool_stats",
+          "output": "active_tcp_conns=1  # single multiplexed HTTP/2 conn to VIP\nactive_streams=100/100 (MAX_CONCURRENT_STREAMS saturated)\noldest_stream_age_s=1184  # no ReadIdleTimeout / no PingTimeout\nnew_pod_backends_connected=0/12"
+        },
+        {
+          "cmd": "curl -s https://10.42.18.22:8443/healthz -w 'code=%{http_code} t=%{time_total}s\\n'",
+          "output": "ok\ncode=200 t=0.008s"
+        }
+      ],
+      "title": "下游恢复后上游仍持续 504：HTTP/2 单连接队头阻塞与无 Deadline 僵尸连接"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "order-db-primary query_p99=268ms (baseline 6.4ms), CPU 89%",
+        "symptom": "零发版零流量波动，订单列表分页接口 RT 突涨 42 倍并触发上游连接池排队",
+        "time": "2026-08-14T14:22:08Z"
+      },
+      "case_id": "mysql_history_flip",
+      "chapter": "DBG-10",
+      "domain": "存储与数据面",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py mysql_history_flip 确定性输出；undo 曲线按 15k 版本 = 1 纵轴单位缩放同屏对照。",
+        "series": [
+          {
+            "name": "核心查询 P99 (ms)",
+            "points": [
+              [
+                0,
+                6.4
+              ],
+              [
+                5,
+                6.7
+              ],
+              [
+                10,
+                7.0
+              ],
+              [
+                15,
+                7.3
+              ],
+              [
+                20,
+                7.6
+              ],
+              [
+                25,
+                7.9
+              ],
+              [
+                30,
+                8.2
+              ],
+              [
+                35,
+                8.5
+              ],
+              [
+                40,
+                8.8
+              ],
+              [
+                45,
+                9.1
+              ],
+              [
+                50,
+                9.4
+              ],
+              [
+                55,
+                245.0
+              ],
+              [
+                60,
+                247.8
+              ],
+              [
+                65,
+                250.5
+              ],
+              [
+                70,
+                253.2
+              ],
+              [
+                75,
+                256.0
+              ],
+              [
+                80,
+                118.0
+              ],
+              [
+                85,
+                9.2
+              ],
+              [
+                90,
+                9.2
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "History List / 15k",
+            "points": [
+              [
+                0,
+                0.8
+              ],
+              [
+                5,
+                16.3
+              ],
+              [
+                10,
+                31.8
+              ],
+              [
+                15,
+                47.3
+              ],
+              [
+                20,
+                62.8
+              ],
+              [
+                25,
+                78.3
+              ],
+              [
+                30,
+                93.8
+              ],
+              [
+                35,
+                109.3
+              ],
+              [
+                40,
+                124.8
+              ],
+              [
+                45,
+                140.3
+              ],
+              [
+                50,
+                155.8
+              ],
+              [
+                55,
+                171.3
+              ],
+              [
+                60,
+                186.8
+              ],
+              [
+                65,
+                202.3
+              ],
+              [
+                70,
+                217.8
+              ],
+              [
+                75,
+                233.3
+              ],
+              [
+                80,
+                178.8
+              ],
+              [
+                85,
+                124.3
+              ],
+              [
+                90,
+                69.8
+              ]
+            ],
+            "style": "dashed",
+            "tone": "blue"
+          }
+        ],
+        "subtitle": "t=55min 统计采样漂移切换至 idx_created_at；t=80min KILL 长事务后迅速回落",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "SLA 红线 50ms",
+            "tone": "amber",
+            "value": 50
+          },
+          {
+            "axis": "x",
+            "label": "KILL 空闲事务",
+            "tone": "green",
+            "value": 80
+          }
+        ],
+        "title": "History List 膨胀诱发执行计划翻车与 P99 阶跃",
+        "type": "series_plot",
+        "x_label": "故障演化时间",
+        "x_unit": "min",
+        "y_label": "查询延迟 / 折算 Undo 规模",
+        "y_unit": "ms",
+        "zones": [
+          {
+            "label": "索引翻车窗口",
+            "tone": "red",
+            "x1": 55,
+            "x2": 80
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "主从复制延迟导致读流量回源打爆主库",
+          "evidence": "SHOW REPLICA STATUS 显示 Seconds_Behind_Source=0 且主库 QPS 较基线仅浮动 1.8%，未发生读回源。",
+          "falsified": true
+        },
+        {
+          "claim": "近期表结构变更或发版引入缺失索引的慢 SQL",
+          "evidence": "idx_user_created 索引完好，但长事务堆积 4.19M undo 版本导致随机采样页统计失真，优化器误选 idx_created_at 逆向扫描。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "BI 只读会话在 REPEATABLE READ 下持有 5400s 空闲事务，阻止 InnoDB Purge 回收 419 万条 undo 版本；二级索引与统计信息因 purge 滞后估计偏差，诱导优化器弃用 idx_user_created 改走 idx_created_at 全量逆向过滤 41.2 万行。",
+        "metrics": {
+          "active_tx_sec": 5400,
+          "baseline_p99_ms": 6.4,
+          "history_list_length": 4204752,
+          "incident_p99_ms": 261.75,
+          "rows_examined_per_return": 22933.3,
+          "rt_amplification": 40.9
+        }
+      },
+      "slug": "10-mysql-undo-history-plan-flip",
+      "snapshots": [
+        {
+          "cmd": "mysql -e \"SHOW ENGINE INNODB STATUS\\G\" | grep -E 'History list|Trx id counter|ACTIVE'",
+          "output": "Trx id counter 984120441\nHistory list length 4204752\n---TRANSACTION 978412009, ACTIVE 5400 sec\nMySQL thread id 481920, query id 99214011 10.24.8.19 bi_readonly\n/* idle-in-tx after SELECT * FROM orders WHERE created_at >= ... */"
+        },
+        {
+          "cmd": "mysql -e \"EXPLAIN ANALYZE SELECT id,status,amount FROM orders WHERE user_id=8821441 ORDER BY created_at DESC LIMIT 20\\G\"",
+          "output": "-> Limit: 20 row(s)  (actual time=264.8..264.9 rows=18 loops=1)\n   -> Filter: (orders.user_id = 8821441)  (actual time=12.4..264.7 rows=18 loops=1)\n      -> Index scan on orders using idx_created_at (reverse)  (actual time=0.08..231.5 rows=412800 loops=1)"
+        },
+        {
+          "cmd": "mysql -e \"SHOW REPLICA STATUS\\G\" | grep -E 'Seconds_Behind_Source|Replica_IO_Running|Replica_SQL_Running'",
+          "output": "Replica_IO_Running: Yes\nReplica_SQL_Running: Yes\nSeconds_Behind_Source: 0"
+        }
+      ],
+      "title": "零发版核心查询 RT 飙升 40 倍：长事务撑爆 History List 与索引计划翻车"
+    },
+    {
+      "alert": {
+        "severity": "P2",
+        "summary": "redis-session-03 p99=612ms on every top-of-hour, clients_blocked=842",
+        "symptom": "主从同步与交换机零丢包，但每逢整点 00:02 准时出现 600ms 全局读写卡顿",
+        "time": "2026-08-19T09:00:02Z"
+      },
+      "case_id": "redis_fork_cow",
+      "chapter": "DBG-11",
+      "domain": "存储与数据面",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py redis_fork_cow 确定性输出；关闭 THP 并分片 BigKey 后毛刺降至 < 8ms。",
+        "series": [
+          {
+            "name": "Redis 命令 P99 (ms)",
+            "points": [
+              [
+                0,
+                1.8
+              ],
+              [
+                5,
+                1.8
+              ],
+              [
+                10,
+                1.8
+              ],
+              [
+                15,
+                1.8
+              ],
+              [
+                20,
+                1.8
+              ],
+              [
+                25,
+                1.8
+              ],
+              [
+                30,
+                1.8
+              ],
+              [
+                35,
+                1.8
+              ],
+              [
+                40,
+                612.0
+              ],
+              [
+                45,
+                385.0
+              ],
+              [
+                50,
+                122.5
+              ],
+              [
+                55,
+                105.0
+              ],
+              [
+                60,
+                87.5
+              ],
+              [
+                65,
+                70.0
+              ],
+              [
+                70,
+                52.5
+              ],
+              [
+                75,
+                35.0
+              ],
+              [
+                80,
+                1.8
+              ],
+              [
+                85,
+                1.8
+              ],
+              [
+                90,
+                1.8
+              ],
+              [
+                95,
+                1.8
+              ],
+              [
+                100,
+                1.8
+              ],
+              [
+                105,
+                1.8
+              ],
+              [
+                110,
+                1.8
+              ],
+              [
+                115,
+                1.8
+              ],
+              [
+                120,
+                1.8
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "COW 私有脏页 / 4 (MB)",
+            "points": [
+              [
+                0,
+                0.0
+              ],
+              [
+                5,
+                0.0
+              ],
+              [
+                10,
+                0.0
+              ],
+              [
+                15,
+                0.0
+              ],
+              [
+                20,
+                0.0
+              ],
+              [
+                25,
+                0.0
+              ],
+              [
+                30,
+                0.0
+              ],
+              [
+                35,
+                0.0
+              ],
+              [
+                40,
+                330.0
+              ],
+              [
+                45,
+                535.0
+              ],
+              [
+                50,
+                462.5
+              ],
+              [
+                55,
+                390.0
+              ],
+              [
+                60,
+                317.5
+              ],
+              [
+                65,
+                245.0
+              ],
+              [
+                70,
+                172.5
+              ],
+              [
+                75,
+                100.0
+              ],
+              [
+                80,
+                0.0
+              ],
+              [
+                85,
+                0.0
+              ],
+              [
+                90,
+                0.0
+              ],
+              [
+                95,
+                0.0
+              ],
+              [
+                100,
+                0.0
+              ],
+              [
+                105,
+                0.0
+              ],
+              [
+                110,
+                0.0
+              ],
+              [
+                115,
+                0.0
+              ],
+              [
+                120,
+                0.0
+              ]
+            ],
+            "style": "dashed",
+            "tone": "purple"
+          }
+        ],
+        "subtitle": "t=40s 触发 fork (428ms) + BigKey (184ms)，随后 30s 受 2MB 大页 COW 拖尾影响",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "延迟告警 50ms",
+            "tone": "amber",
+            "value": 50
+          }
+        ],
+        "title": "整点 BGSAVE fork 与 THP Copy-on-Write 触发延迟尖峰",
+        "type": "series_plot",
+        "x_label": "整点前后采样时间",
+        "x_unit": "s",
+        "y_label": "命令延迟 / COW 脏页折算",
+        "y_unit": "ms",
+        "zones": [
+          {
+            "label": "fork + BigKey 叠峰",
+            "tone": "red",
+            "x1": 38,
+            "x2": 50
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "整点批处理引发机架交换机网络微突发丢包",
+          "evidence": "ethtool -S 网卡 rx_dropped/tx_dropped/pause 全为 0，且延迟尖峰直接记录在 Redis 内部 LATENCY fork/command 事件中。",
+          "falsified": true
+        },
+        {
+          "claim": "单条慢查询 HGETALL 独自造成 612ms 阻塞",
+          "evidence": "HGETALL 实测耗时 184ms，仅占 612ms 的 30%；其余 428ms 是 38.4GB 实例开启 THP=always 后 BGSAVE fork 拷贝页表与 2MB 大页 COW 缺页放大。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "整点定时任务触发 BGSAVE fork，38.4GB 内存实例在 THP=always 下复制页表阻塞主线程 428ms，随后 8.4 万写 QPS 触发 2MB 大页级 Copy-on-Write 产生 2.14GB 私有脏页，再叠加 148 万元素 BigKey 的 HGETALL 184ms 串联阻塞，合成 612ms 毛刺。",
+        "metrics": {
+          "bigkey_cmd_ms": 184.2,
+          "bigkey_elements": 1480000,
+          "combined_p99_ms": 615.8,
+          "cow_dirty_mb": 2099.34,
+          "fork_stall_ms": 431.58,
+          "used_memory_gb": 38.4
+        }
+      },
+      "slug": "11-redis-bigkey-fork-cow-spike",
+      "snapshots": [
+        {
+          "cmd": "redis-cli INFO stats | grep -E 'latest_fork_usec|instantaneous_ops_per_sec'; cat /sys/kernel/mm/transparent_hugepage/enabled",
+          "output": "instantaneous_ops_per_sec:84210\nlatest_fork_usec:431580\n[always] madvise never"
+        },
+        {
+          "cmd": "redis-cli LATENCY LATEST && redis-cli SLOWLOG GET 3",
+          "output": "1) \"fork\" 1755594001 431 431\n2) \"command\" 1755594002 184 184\nSLOWLOG #1: duration=184220us cmd=\"HGETALL feed:hot:global_rank\" (members=1480000)"
+        },
+        {
+          "cmd": "ethtool -S eth0 | grep -E 'rx_dropped|tx_dropped|pause'; cat /proc/$(pgrep redis-server)/smaps_rollup | grep Private_Dirty",
+          "output": "rx_dropped: 0\ntx_dropped: 0\ntx_pause_frames: 0\nPrivate_Dirty:   2149724 kB"
+        }
+      ],
+      "title": "整点 600ms 抖动：RDB fork + THP Copy-on-Write 与 BigKey 叠加阻塞"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "kafka consumer_group=billing-enrich lag=1.84M (+36.5k/min), 0 dead pods",
+        "symptom": "全部 24 个消费者 Pod 运行正常、CPU 仅 22%，但消费组 Lag 直线爬坡且吞吐跌去 85%",
+        "time": "2026-08-22T18:10:44Z"
+      },
+      "case_id": "kafka_rebalance_storm",
+      "chapter": "DBG-12",
+      "domain": "存储与数据面",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py kafka_rebalance_storm 确定性输出；单批耗时从 355s 降至 35.5s 彻底解除活锁。",
+        "series": [
+          {
+            "name": "Consumer Group Lag (k)",
+            "points": [
+              [
+                0,
+                12.0
+              ],
+              [
+                5,
+                12.0
+              ],
+              [
+                10,
+                12.0
+              ],
+              [
+                15,
+                194.5
+              ],
+              [
+                20,
+                377.0
+              ],
+              [
+                25,
+                559.5
+              ],
+              [
+                30,
+                742.0
+              ],
+              [
+                35,
+                924.5
+              ],
+              [
+                40,
+                1107.0
+              ],
+              [
+                45,
+                1289.5
+              ],
+              [
+                50,
+                1472.0
+              ],
+              [
+                55,
+                180.0
+              ],
+              [
+                60,
+                180.0
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "Rebalance 活跃强度 (折算)",
+            "points": [
+              [
+                0,
+                0.0
+              ],
+              [
+                5,
+                0.0
+              ],
+              [
+                10,
+                800.0
+              ],
+              [
+                15,
+                800.0
+              ],
+              [
+                20,
+                800.0
+              ],
+              [
+                25,
+                800.0
+              ],
+              [
+                30,
+                800.0
+              ],
+              [
+                35,
+                800.0
+              ],
+              [
+                40,
+                800.0
+              ],
+              [
+                45,
+                800.0
+              ],
+              [
+                50,
+                800.0
+              ],
+              [
+                55,
+                0.0
+              ],
+              [
+                60,
+                0.0
+              ]
+            ],
+            "style": "dashed",
+            "tone": "amber"
+          }
+        ],
+        "subtitle": "t=10min 进入连续 Eager Rebalance；t=55min 下调 max.poll.records=50 并切 CooperativeSticky 后迅速追平",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "Lag 告警线 500k",
+            "tone": "amber",
+            "value": 500
+          },
+          {
+            "axis": "x",
+            "label": "降批大小+协作重平衡",
+            "tone": "green",
+            "value": 55
+          }
+        ],
+        "title": "批处理时长越过 max.poll.interval.ms 后的 Lag 爬坡曲线",
+        "type": "series_plot",
+        "x_label": "故障演化时间",
+        "x_unit": "min",
+        "y_label": "消费积压 (k 条)",
+        "y_unit": "k",
+        "zones": [
+          {
+            "label": "Rebalance 活锁期",
+            "tone": "red",
+            "x1": 10,
+            "x2": 55
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "Kafka Broker 磁盘 IO 瓶颈导致拉取变慢",
+          "evidence": "Broker nvme0n1 w_await=0.85ms、%util=9.4%，Produce/Fetch 网络耗时均 < 3ms。",
+          "falsified": true
+        },
+        {
+          "claim": "消费者 Pod 频繁 OOM 重启引发成员掉线",
+          "evidence": "24 个 Pod 零重启（RESTARTS=0），心跳线程正常；踢出成员的根源是单批 500 条耗时 355s 超过 max.poll.interval.ms=300s。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "外部风控 RPC 延迟从 120ms 涨至 710ms，消费者默认 max.poll.records=500 导致单批同步处理耗时 355s > max.poll.interval.ms=300s；Coordinator 踢出成员并触发 Eager Stop-the-World Rebalance，未提交 Offset 全部重放，形成每小时 19 轮的活锁风暴。",
+        "metrics": {
+          "batch_duration_ms": 356980.0,
+          "max_poll_interval_ms": 300000,
+          "max_poll_records": 500,
+          "peak_lag": 1840000,
+          "per_record_ms": 713.96,
+          "rebalances_per_hour": 19
+        }
+      },
+      "slug": "12-kafka-rebalance-lag-storm",
+      "snapshots": [
+        {
+          "cmd": "kafka-consumer-groups.sh --bootstrap-server kafka:9092 --describe --group billing-enrich --state",
+          "output": "GROUP           COORDINATOR (id:2)   ASSIGNMENT-STRATEGY  STATE                 #MEMBERS\nbilling-enrich  10.28.4.12:9092      range                PreparingRebalance    23\n# Group generation jumped 412 -> 431 in last 60m"
+        },
+        {
+          "cmd": "grep -E 'Revoking|max.poll.interval.ms|CommitFailedException' /var/log/billing-enrich.log | tail -n 4",
+          "output": "WARN  Member billing-07 exceeded max.poll.interval.ms (300000ms); batch=500 took 356980ms\nERROR CommitFailedException: Offset commit cannot be completed since the group has already rebalanced\nINFO  Revoking previously assigned partitions [billing-events-14, billing-events-15]\nINFO  (Re-)joining group billing-enrich (protocol=eager)"
+        },
+        {
+          "cmd": "iostat -xz 1 2 | grep -E 'Device|nvme0n1' | tail -n 2",
+          "output": "Device    r/s     w/s   r_await w_await aqu-sz  %util\nnvme0n1  42.0   980.0     0.42    0.85   0.31    9.4"
+        }
+      ],
+      "title": "无节点宕机却消费停摆：max.poll.interval.ms 击穿触发连续 Rebalance 风暴"
+    },
+    {
+      "alert": {
+        "severity": "P0",
+        "summary": "kube-apiserver rss=61.4GiB/64GiB (OOMKilled x2), kubectl timeout 15s",
+        "symptom": "一个辅助成本统计控制器发版后 2 分钟，全集群 kubectl 与核心控制器请求大面积 429/504",
+        "time": "2026-08-25T11:04:19Z"
+      },
+      "case_id": "apiserver_list_oom",
+      "chapter": "DBG-13",
+      "domain": "云原生与平台控制面",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py apiserver_list_oom 确定性输出；切换 SharedInformer 后 LIST QPS 降至 0.01/s。",
+        "series": [
+          {
+            "name": "apiserver RSS (GiB)",
+            "points": [
+              [
+                0,
+                11.2
+              ],
+              [
+                10,
+                11.2
+              ],
+              [
+                20,
+                11.2
+              ],
+              [
+                30,
+                11.2
+              ],
+              [
+                40,
+                16.8
+              ],
+              [
+                50,
+                22.4
+              ],
+              [
+                60,
+                28.0
+              ],
+              [
+                70,
+                33.6
+              ],
+              [
+                80,
+                39.2
+              ],
+              [
+                90,
+                44.8
+              ],
+              [
+                100,
+                50.4
+              ],
+              [
+                110,
+                56.0
+              ],
+              [
+                120,
+                61.6
+              ],
+              [
+                130,
+                61.8
+              ],
+              [
+                140,
+                50.8
+              ],
+              [
+                150,
+                39.8
+              ],
+              [
+                160,
+                28.8
+              ],
+              [
+                170,
+                17.8
+              ],
+              [
+                180,
+                13.5
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "APF 排队耗时 ×3.5 (s)",
+            "points": [
+              [
+                0,
+                0.3
+              ],
+              [
+                10,
+                0.3
+              ],
+              [
+                20,
+                0.3
+              ],
+              [
+                30,
+                1.4
+              ],
+              [
+                40,
+                7.0
+              ],
+              [
+                50,
+                12.6
+              ],
+              [
+                60,
+                18.2
+              ],
+              [
+                70,
+                23.8
+              ],
+              [
+                80,
+                29.4
+              ],
+              [
+                90,
+                35.0
+              ],
+              [
+                100,
+                40.6
+              ],
+              [
+                110,
+                46.2
+              ],
+              [
+                120,
+                51.8
+              ],
+              [
+                130,
+                57.4
+              ],
+              [
+                140,
+                42.7
+              ],
+              [
+                150,
+                28.0
+              ],
+              [
+                160,
+                13.3
+              ],
+              [
+                170,
+                0.4
+              ],
+              [
+                180,
+                0.4
+              ]
+            ],
+            "style": "dashed",
+            "tone": "blue"
+          }
+        ],
+        "subtitle": "t=30s cost-sync 发布上线；t=130s 缩容该 Deployment 并加 APF 限流后恢复",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "OOM 临界 58GiB",
+            "tone": "amber",
+            "value": 58
+          },
+          {
+            "axis": "x",
+            "label": "缩容 finops:cost-sync",
+            "tone": "green",
+            "value": 130
+          }
+        ],
+        "title": "无缓存全量 LIST 风暴下的 apiserver 内存与 APF 排队爬升",
+        "type": "series_plot",
+        "x_label": "发布后时间",
+        "x_unit": "s",
+        "y_label": "RSS (GiB) / 排队延迟折算",
+        "y_unit": "GiB",
+        "zones": [
+          {
+            "label": "全量 LIST 风暴",
+            "tone": "red",
+            "x1": 30,
+            "x2": 130
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "etcd 底层 NVMe 磁盘故障或 DB 空间写满拖死 apiserver",
+          "evidence": "etcd wal_fsync 99.7% < 8ms、DB 仅 2.4GB，etcd 自身存储层完全健康，压力来自 apiserver 透传全量 LIST。",
+          "falsified": true
+        },
+        {
+          "claim": "业务 Pod 数量突增导致控制面容量不足",
+          "evidence": "集群 Pod 总量稳定在 14,200 个；审计日志定位到单一 SA finops:cost-sync 在轮询循环中以 11.4 QPS 反复发起不带 resourceVersion=0 的全量 LIST。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "新发布的 cost-sync 控制器在 30 秒 goroutine 池中漏传 resourceVersion=0 与 Informer 缓存，每次全量 LIST 14,200 个 Pod 响应达 256.6 MiB；JSON/Protobuf 序列化放大 2.4 倍使瞬时分配速率达 6.86 GiB/s，迅速撞穿 apiserver 64 GiB 内存限制并填满 APF 队列。",
+        "metrics": {
+          "alloc_gb_per_sec": 6.91,
+          "apf_queue_wait_s": 14.24,
+          "list_qps": 11.5,
+          "pod_count": 14200,
+          "single_list_mb": 256.5
+        }
+      },
+      "slug": "13-apiserver-watch-list-oom",
+      "snapshots": [
+        {
+          "cmd": "curl -sk https://127.0.0.1:6443/metrics | grep -E 'apiserver_flowcontrol_current_inqueue|apiserver_request_total.*verb=\"LIST\".*resource=\"pods\"'",
+          "output": "apiserver_request_total{verb=\"LIST\",resource=\"pods\",code=\"200\"} 1368  # rate=11.5/s\napiserver_flowcontrol_current_inqueue_requests{priority_level=\"workload-low\"} 480\napiserver_flowcontrol_rejected_requests_total{priority_level=\"workload-low\"} 2914"
+        },
+        {
+          "cmd": "jq -r 'select(.verb==\"list\" and .objectRef.resource==\"pods\") | [.user.username,.requestURI,.responseStatus.code] | @tsv' /var/log/kubernetes/audit.log | head -n 3",
+          "output": "system:serviceaccount:finops:cost-sync\t/api/v1/pods?limit=0\t200\nsystem:serviceaccount:finops:cost-sync\t/api/v1/pods?limit=0\t200\nsystem:serviceaccount:finops:cost-sync\t/api/v1/pods?limit=0\t200"
+        },
+        {
+          "cmd": "etcdctl endpoint status --write-out=table && curl -sk https://127.0.0.1:2379/metrics | grep wal_fsync_duration_seconds_bucket | tail -n 2",
+          "output": "ENDPOINT       DB SIZE   IS LEADER   RAFT TERM   ERRORS\n10.10.0.11:2379 2.4 GB   true        48\netcd_disk_wal_fsync_duration_seconds_bucket{le=\"0.008\"} 99.7%"
+        }
+      ],
+      "title": "单次控制器发布拖垮控制面：无 resourceVersion 全量 LIST 放大与 APF 队列拥塞"
+    },
+    {
+      "alert": {
+        "severity": "P0",
+        "summary": "318 pods stuck Pending/Terminating after node drain, webhook 10s timeout",
+        "symptom": "计划内排空 2 台维护节点后，包括安全注入服务自身在内的 318 个 Pod 全部无法创建与重建",
+        "time": "2026-08-29T03:17:51Z"
+      },
+      "case_id": "webhook_self_lock",
+      "chapter": "DBG-14",
+      "domain": "云原生与平台控制面",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py webhook_self_lock 确定性输出；豁免自身命名空间与 kube-system 后 12 分钟全部补齐。",
+        "series": [
+          {
+            "name": "无法创建 Pod 数",
+            "points": [
+              [
+                0,
+                0
+              ],
+              [
+                3,
+                0
+              ],
+              [
+                6,
+                0
+              ],
+              [
+                9,
+                43
+              ],
+              [
+                12,
+                87
+              ],
+              [
+                15,
+                130
+              ],
+              [
+                18,
+                174
+              ],
+              [
+                21,
+                217
+              ],
+              [
+                24,
+                261
+              ],
+              [
+                27,
+                304
+              ],
+              [
+                30,
+                318
+              ],
+              [
+                33,
+                234
+              ],
+              [
+                36,
+                150
+              ],
+              [
+                39,
+                66
+              ],
+              [
+                42,
+                0
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "Webhook 准入耗时 / 30 (ms)",
+            "points": [
+              [
+                0,
+                0.4
+              ],
+              [
+                3,
+                0.4
+              ],
+              [
+                6,
+                333.3
+              ],
+              [
+                9,
+                333.3
+              ],
+              [
+                12,
+                333.3
+              ],
+              [
+                15,
+                333.3
+              ],
+              [
+                18,
+                333.3
+              ],
+              [
+                21,
+                333.3
+              ],
+              [
+                24,
+                333.3
+              ],
+              [
+                27,
+                333.3
+              ],
+              [
+                30,
+                0.6
+              ],
+              [
+                33,
+                0.6
+              ],
+              [
+                36,
+                0.6
+              ],
+              [
+                39,
+                0.6
+              ],
+              [
+                42,
+                0.6
+              ]
+            ],
+            "style": "dashed",
+            "tone": "amber"
+          }
+        ],
+        "subtitle": "t=6min 排空承载全部 2 副本的节点；t=30min 临时豁免 security-sys 命名空间后自愈",
+        "thresholds": [
+          {
+            "axis": "x",
+            "label": "打 namespaceSelector 豁免",
+            "tone": "green",
+            "value": 30
+          }
+        ],
+        "title": "Webhook 自锁死循环下的待创建 Pod 堆积与解除曲线",
+        "type": "series_plot",
+        "x_label": "维护排空后时间",
+        "x_unit": "min",
+        "y_label": "阻塞 Pod 数 / 准入耗时折算",
+        "y_unit": "个",
+        "zones": [
+          {
+            "label": "鸡生蛋准入死锁",
+            "tone": "red",
+            "x1": 6,
+            "x2": 30
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "kube-scheduler 卡死导致 Pod 全部停在 Pending",
+          "evidence": "FailedCreate 事件发生在 ReplicaSet 调 apiserver 创建 Pod 对象的准入阶段，Pod 对象根本尚未入库，调度器从未收到待调度队列。",
+          "falsified": true
+        },
+        {
+          "claim": "节点排空触发集群 CPU/内存资源不足",
+          "evidence": "集群剩余可分配资源超 40%；真正堵死的是 sidecar-injector 全部 2 副本恰好落在了被排空节点，重建自身时被自己的 Webhook 拦截。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "MutatingWebhookConfiguration 设置了 failurePolicy=Fail 且 namespaceSelector 为空（未豁免 security-sys 与 kube-system），而 sidecar-injector 的 2 个副本未配置反亲和与 PDB 同时被排空；Endpoints 归零后，它重建自身的新 Pod 也必须先通过它自己的 Webhook 准入，形成鸡生蛋死锁。",
+        "metrics": {
+          "injector_ready_endpoints": 0,
+          "stuck_pods": 318,
+          "webhook_error_rate_pct": 99.54,
+          "webhook_timeout_s": 10
+        }
+      },
+      "slug": "14-webhook-timeout-self-lock",
+      "snapshots": [
+        {
+          "cmd": "kubectl get events -A --field-selector reason=FailedCreate --sort-by=.lastTimestamp | tail -n 3",
+          "output": "security-sys  FailedCreate  replicaset/sidecar-injector-7b9f  Internal error occurred: failed calling webhook \"inject.sec.io\": Post \"https://sidecar-injector.security-sys.svc:443/mutate\": context deadline exceeded (10s)\npayments      FailedCreate  replicaset/pay-api-6c4d          Internal error occurred: failed calling webhook \"inject.sec.io\": context deadline exceeded (10s)\nkube-system   FailedCreate  replicaset/coredns-5f8b          Internal error occurred: failed calling webhook \"inject.sec.io\": context deadline exceeded (10s)"
+        },
+        {
+          "cmd": "kubectl get mutatingwebhookconfiguration sec-injector -o jsonpath='{.webhooks[0].failurePolicy} {.webhooks[0].namespaceSelector} {.webhooks[0].timeoutSeconds}'",
+          "output": "Fail {} 10"
+        },
+        {
+          "cmd": "kubectl -n kube-system get pod -l component=kube-scheduler && kubectl -n security-sys get endpoints sidecar-injector",
+          "output": "kube-scheduler-cp-01   1/1   Running   0   42d\nNAME               ENDPOINTS   AGE\nsidecar-injector   <none>      180d"
+        }
+      ],
+      "title": "驱逐节点后集群自锁：failurePolicy=Fail Webhook 死循环阻塞自愈"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "node-worker-412 DiskPressure=True, 27 pods Evicted (ENOSPC), df -h=38%",
+        "symptom": "节点 df -h 显示根盘与 /var/lib/containerd 仅用 38.4%，但 kubelet 持续报 DiskPressure 并逐个驱逐业务 Pod",
+        "time": "2026-09-02T07:45:12Z"
+      },
+      "case_id": "overlayfs_inode_evict",
+      "chapter": "DBG-15",
+      "domain": "云原生与平台控制面",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py overlayfs_inode_evict 确定性输出；小文件吞噬 inode 是 df -h 盲区。",
+        "series": [
+          {
+            "name": "Inode 使用率 (%)",
+            "points": [
+              [
+                0,
+                42.0
+              ],
+              [
+                2,
+                47.9
+              ],
+              [
+                4,
+                53.8
+              ],
+              [
+                6,
+                59.7
+              ],
+              [
+                8,
+                65.6
+              ],
+              [
+                10,
+                71.5
+              ],
+              [
+                12,
+                77.4
+              ],
+              [
+                14,
+                83.3
+              ],
+              [
+                16,
+                89.2
+              ],
+              [
+                18,
+                95.1
+              ],
+              [
+                20,
+                71.8
+              ],
+              [
+                22,
+                43.8
+              ],
+              [
+                24,
+                28.0
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "磁盘块使用率 (%)",
+            "points": [
+              [
+                0,
+                36.2
+              ],
+              [
+                2,
+                36.4
+              ],
+              [
+                4,
+                36.6
+              ],
+              [
+                6,
+                36.9
+              ],
+              [
+                8,
+                37.1
+              ],
+              [
+                10,
+                37.3
+              ],
+              [
+                12,
+                37.5
+              ],
+              [
+                14,
+                37.7
+              ],
+              [
+                16,
+                38.0
+              ],
+              [
+                18,
+                38.2
+              ],
+              [
+                20,
+                38.4
+              ],
+              [
+                22,
+                38.6
+              ],
+              [
+                24,
+                38.6
+              ]
+            ],
+            "style": "dashed",
+            "tone": "blue"
+          }
+        ],
+        "subtitle": "t=20h 跨过 imagefs.inodesFree<5% 红线；清理 upperdir 并重启持句柄进程后恢复",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "kubelet 驱逐线 95%",
+            "tone": "amber",
+            "value": 95
+          }
+        ],
+        "title": "块空间平稳而 inode 逼近 100% 触发 Kubelet 连环驱逐",
+        "type": "series_plot",
+        "x_label": "采集窗口",
+        "x_unit": "h",
+        "y_label": "使用率",
+        "y_unit": "%",
+        "zones": [
+          {
+            "label": "DiskPressure 驱逐期",
+            "tone": "red",
+            "x1": 18,
+            "x2": 22
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "镜像仓库拉取异常导致 Pod 创建报 no space left on device",
+          "evidence": "镜像仓库返回 HTTP 200；containerd 解压层文件写盘时内核直接返回 ENOSPC，原因是 ext4 inode 表已用尽至 99.6%。",
+          "falsified": true
+        },
+        {
+          "claim": "大日志文件把节点 500GB 磁盘写满",
+          "evidence": "df -h 使用率仅 38.4%（剩余 308GB），每个泄漏的会话临时文件仅 128 字节，吞噬了 361 万个 inode 而几乎不占块空间。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "容器内定时任务每分钟在 OverlayFS upperdir 的 /tmp/php-sess-cache 生成数千个 128B 零散文件且未挂载独立 emptyDir 限额，同时主进程持有 1842 个已 unlink 未 close 的文件描述符；361 万小文件仅占 460MB 块空间却耗尽 419 万总 inode（剩余 0.4%），触发 kubelet imagefs.inodesFree<5% 阈值连环驱逐。",
+        "metrics": {
+          "deleted_open_fds": 1842,
+          "disk_used_pct": 38.4,
+          "evicted_pods": 27,
+          "inode_free": 0,
+          "inode_used_pct": 100.0,
+          "leaked_small_files": 3612480
+        }
+      },
+      "slug": "15-overlayfs-inode-ephemeral-evict",
+      "snapshots": [
+        {
+          "cmd": "df -h /var/lib/containerd && df -i /var/lib/containerd",
+          "output": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/nvme1n1p1  500G  192G  308G  38% /var/lib/containerd\nFilesystem       Inodes    IUsed  IFree IUse% Mounted on\n/dev/nvme1n1p1  4194304  4194304  0  100% /var/lib/containerd"
+        },
+        {
+          "cmd": "find /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots -type f -printf '%h\\n' | sort | uniq -c | sort -rn | head -n 3",
+          "output": "3612480 .../snapshots/48912/fs/tmp/php-sess-cache\n 142100 .../snapshots/44102/fs/var/cache/nginx\n  31200 .../snapshots/39004/fs/usr/lib"
+        },
+        {
+          "cmd": "lsof +L1 | grep -c deleted && kubectl describe node node-worker-412 | grep -A2 DiskPressure",
+          "output": "1842\nDiskPressure   True   KubeletHasDiskPressure   imagefs.inodesFree < 5% (0.4% remaining)"
+        }
+      ],
+      "title": "磁盘剩 60% 却连环驱逐 Pod：OverlayFS inode 耗尽与已删未关句柄叠加"
+    },
+    {
+      "alert": {
+        "severity": "P0",
+        "summary": "train-llm-1024gpu step_time=2.94s (baseline 1.42s), all GPUs util=100%, MFU 49%->23%",
+        "symptom": "128 节点 1024 卡集群步时翻倍、MFU 腰斩，但所有卡 nvidia-smi 利用率均显示 100%",
+        "time": "2026-09-06T22:14:09Z"
+      },
+      "case_id": "nccl_pfc_straggler",
+      "chapter": "DBG-16",
+      "domain": "AI基础设施与GPU",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py nccl_pfc_straggler 确定性输出；单张 Gen3 x8 慢卡即可拖垮千卡同步通信。",
+        "series": [
+          {
+            "name": "单步耗时 (s)",
+            "points": [
+              [
+                100,
+                1.42
+              ],
+              [
+                110,
+                1.42
+              ],
+              [
+                120,
+                1.42
+              ],
+              [
+                130,
+                2.28
+              ],
+              [
+                140,
+                2.94
+              ],
+              [
+                150,
+                2.94
+              ],
+              [
+                160,
+                2.94
+              ],
+              [
+                170,
+                2.94
+              ],
+              [
+                180,
+                1.44
+              ],
+              [
+                190,
+                1.44
+              ],
+              [
+                200,
+                1.44
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "PFC Pause 帧 (×100k)",
+            "points": [
+              [
+                100,
+                0.0
+              ],
+              [
+                110,
+                0.0
+              ],
+              [
+                120,
+                0.0
+              ],
+              [
+                130,
+                2.1
+              ],
+              [
+                140,
+                4.82
+              ],
+              [
+                150,
+                4.82
+              ],
+              [
+                160,
+                4.82
+              ],
+              [
+                170,
+                4.82
+              ],
+              [
+                180,
+                0.02
+              ],
+              [
+                190,
+                0.02
+              ],
+              [
+                200,
+                0.02
+              ]
+            ],
+            "style": "dashed",
+            "tone": "purple"
+          }
+        ],
+        "subtitle": "step=130 gpu-073 链路降级并触发 PFC；step=180 隔离换卡续训后恢复 1.44s",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "步时 SLO 1.8s",
+            "tone": "amber",
+            "value": 1.8
+          },
+          {
+            "axis": "x",
+            "label": "剔除 gpu-073 热续训",
+            "tone": "green",
+            "value": 180
+          }
+        ],
+        "title": "单卡 PCIe 降速与 PFC Pause 反压导致千卡步时翻倍",
+        "type": "series_plot",
+        "x_label": "训练步数",
+        "x_unit": "step",
+        "y_label": "步时 (s) / PFC 帧数 (×100k)",
+        "y_unit": "s",
+        "zones": [
+          {
+            "label": "慢卡 + PFC 反压期",
+            "tone": "red",
+            "x1": 130,
+            "x2": 180
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "共享存储 DataLoader 读取慢导致训练步时拉长",
+          "evidence": "dataloader_wait_ms_p99=11.4ms，占 2.94s 步时不足 0.4%；时间几乎全花在 1640ms 的 AllReduce 同步等待。",
+          "falsified": true
+        },
+        {
+          "claim": "所有 GPU 利用率 100% 说明算力已打满，不是硬件慢卡",
+          "evidence": "nvidia-smi 的 GR_ENGINE_ACTIVE=99% 是 NCCL 通信内核自旋等待假象；DCGM PIPE_TENSOR_ACTIVE 实际跌至 22%。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "节点 gpu-073 网卡与 GPU PCIe 链路从 Gen5 x16 降级至 Gen3 x8，有效带宽从 368 GB/s 跌至 41.2 GB/s；其接收队列积压向 Leaf 交换机狂发 48.2 万帧 RoCEv2 PFC Pause，反压阻塞同交换机下其余 15 台健康节点，并通过同步 AllReduce 把整个 1024 卡作业拖慢 2.07 倍。",
+        "metrics": {
+          "baseline_step_s": 1.42,
+          "degraded_step_s": 2.96,
+          "pfc_pause_frames": 463684,
+          "slowdown_factor": 2.08,
+          "straggler_busbw_gbps": 41.2,
+          "tensor_active_pct": 22.0
+        }
+      },
+      "slug": "16-nccl-straggler-pfc-pause",
+      "snapshots": [
+        {
+          "cmd": "pdsh -w gpu-[001-128] 'lspci -vv -s 0000:41:00.0 | grep LnkSta:' | sort | uniq -c",
+          "output": "127 LnkSta: Speed 32GT/s (ok), Width x16 (ok)\n  1 LnkSta: Speed 8GT/s (downgraded), Width x8 (downgraded)  # gpu-073 rank 580"
+        },
+        {
+          "cmd": "ethtool -S enp65s0f0np0 | grep -E 'rx_prio3_pause|tx_prio3_pause|ecn_marked'; dcgmi dmon -e 1001,1004 -c 1",
+          "output": "rx_prio3_pause: 463684   # +12800/s on leaf-sw-09\ntx_prio3_pause: 419200\necn_marked: 1920441\nDCGM_FI_PROF_GR_ENGINE_ACTIVE=0.99  DCGM_FI_PROF_PIPE_TENSOR_ACTIVE=0.22  # spin-wait in NCCL!"
+        },
+        {
+          "cmd": "python3 -c 'print(\"dataloader_wait_ms_p99=11.4, allreduce_ms_p99=1640.0, rank580_busbw=41.2GB/s\")'",
+          "output": "dataloader_wait_ms_p99=11.4, allreduce_ms_p99=1640.0, rank580_busbw=41.2GB/s (peer median=368.0GB/s)"
+        }
+      ],
+      "title": "千卡训练步时翻倍且全员 GPU 100%：单卡 PCIe 降速叠加 RoCEv2 PFC 反压传染"
+    },
+    {
+      "alert": {
+        "severity": "P1",
+        "summary": "vllm-70b-prod ttft_p99=2380ms (baseline 190ms), QPS=30 (+15.4%), kv_cache=99.4%",
+        "symptom": "推理集群流量仅上升 15%，首 Token 延迟却出现 12.5 倍悬崖，伴随大量请求重算",
+        "time": "2026-09-10T16:31:20Z"
+      },
+      "case_id": "vllm_kv_preemption",
+      "chapter": "DBG-17",
+      "domain": "AI基础设施与GPU",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py vllm_kv_preemption 确定性输出；将动态时间戳移至提示词末尾后命中率恢复 76%。",
+        "series": [
+          {
+            "name": "TTFT P99 (ms)",
+            "points": [
+              [
+                18,
+                140.0
+              ],
+              [
+                20,
+                155.0
+              ],
+              [
+                22,
+                170.0
+              ],
+              [
+                24,
+                185.0
+              ],
+              [
+                26,
+                200.0
+              ],
+              [
+                28,
+                633.4
+              ],
+              [
+                30,
+                2430.3
+              ],
+              [
+                32,
+                2800.0
+              ],
+              [
+                34,
+                2800.0
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "KV Cache 使用率 ×22",
+            "points": [
+              [
+                18,
+                1144.0
+              ],
+              [
+                20,
+                1313.4
+              ],
+              [
+                22,
+                1482.8
+              ],
+              [
+                24,
+                1652.2
+              ],
+              [
+                26,
+                1821.6
+              ],
+              [
+                28,
+                1991.0
+              ],
+              [
+                30,
+                2160.4
+              ],
+              [
+                32,
+                2191.2
+              ],
+              [
+                34,
+                2191.2
+              ]
+            ],
+            "style": "dashed",
+            "tone": "blue"
+          }
+        ],
+        "subtitle": "Prefix Cache 失效后，QPS 超过 26 即进入 99%+ 抢占重算正反馈区",
+        "thresholds": [
+          {
+            "axis": "y",
+            "label": "TTFT SLO 500ms",
+            "tone": "amber",
+            "value": 500
+          }
+        ],
+        "title": "KV Cache 撞线后 Preemption 重算引发 TTFT 12 倍悬崖",
+        "type": "series_plot",
+        "x_label": "并发请求速率",
+        "x_unit": "QPS",
+        "y_label": "TTFT P99 (ms) / KV 占用折算",
+        "y_unit": "ms",
+        "zones": [
+          {
+            "label": "Preemption 重算悬崖",
+            "tone": "red",
+            "x1": 26,
+            "x2": 34
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "模型权重加载或 CUDA Graph 编译冷启动拖慢首字延迟",
+          "evidence": "实例已连续运行 11 天零重启，模型权重常驻显存；延迟拐点精确对应 gpu_cache_usage_perc 撞上 99.4%。",
+          "falsified": true
+        },
+        {
+          "claim": "QPS 涨 15% 超出 GPU 算力上限，必须线性加卡 2 倍",
+          "evidence": "根源是客户端在 System Prompt 头部注入了逐秒变化的时间戳，把 Prefix Cache 命中率从 78% 砸到 11.4%，令有效 KV 占用膨胀 2.6 倍并触发每分钟 94 次抢占重算。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "上游 SDK 在系统提示词开头插入精确到秒的动态时间戳，破坏 Radix/Prefix Cache 前缀复用（命中率 78%→11.4%）；当 QPS 从 26 升至 30 时 KV Cache 触及 99.4% 触发连续 Preemption 重算循环，每次重算 4096 prompt token 再次挤占 Prefill 算力，制造 12.5 倍 TTFT 悬崖。",
+        "metrics": {
+          "baseline_ttft_ms": 190.0,
+          "cliff_ttft_ms": 2399.91,
+          "preemptions_per_min": 94,
+          "prefix_hit_rate_pct": 11.4,
+          "qps_increase_pct": 15.4,
+          "ttft_multiplier": 12.6
+        }
+      },
+      "slug": "17-vllm-kv-preemption-ttft-cliff",
+      "snapshots": [
+        {
+          "cmd": "curl -s http://127.0.0.1:8000/metrics | grep -E 'gpu_cache_usage_perc|num_preemptions_total|prefix_cache_hit_rate|num_requests_waiting'",
+          "output": "vllm:gpu_cache_usage_perc 0.994\nvllm:num_preemptions_total 1884  # +94/min\nvllm:gpu_prefix_cache_hit_rate 0.114  # baseline 0.78\nvllm:num_requests_waiting 64"
+        },
+        {
+          "cmd": "grep -E 'Avg prompt throughput|Running:|Swapped:|Pending:' /var/log/vllm-engine.log | tail -n 3",
+          "output": "INFO Running: 48 reqs, Swapped: 19 reqs, Pending: 64 reqs, GPU KV cache usage: 99.4%\nWARN Sequence group req-99412 preempted by recomputation (4096 prompt tokens evicted)\nINFO Avg prompt throughput: 18400 tok/s, Avg generation throughput: 912 tok/s"
+        },
+        {
+          "cmd": "nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv,noheader",
+          "output": "78920 MiB, 81920 MiB, 98 %"
+        }
+      ],
+      "title": "QPS 仅涨 15% 却 TTFT 暴涨 12 倍：KV Cache 打满触发连续 Preemption 与 Prefix 失配"
+    },
+    {
+      "alert": {
+        "severity": "P0",
+        "summary": "pretrain-120b step=4000 loss=NaN grad_norm=NaN across all 512 ranks, exit_code=none",
+        "symptom": "预训练稳定收敛至第 4000 步时全局 Loss 瞬间变 NaN，训练进程未崩溃继续空烧 512 张 GPU",
+        "time": "2026-09-14T05:19:33Z"
+      },
+      "case_id": "gpu_xid_ecc_nan",
+      "chapter": "DBG-18",
+      "domain": "AI基础设施与GPU",
+      "plot_spec": {
+        "badge": "取证波形",
+        "note": "tools/forensics.py gpu_xid_ecc_nan 确定性输出；部署 Xid 熔断与 pre-AllReduce 有限性检查后 15s 自动隔离。",
+        "series": [
+          {
+            "name": "Global Loss",
+            "points": [
+              [
+                3940,
+                2.141
+              ],
+              [
+                3950,
+                2.123
+              ],
+              [
+                3960,
+                2.112
+              ],
+              [
+                3970,
+                2.099
+              ],
+              [
+                3980,
+                2.079
+              ],
+              [
+                3990,
+                2.062
+              ],
+              [
+                4000,
+                9.8
+              ],
+              [
+                4010,
+                9.8
+              ],
+              [
+                4020,
+                9.8
+              ],
+              [
+                4030,
+                9.8
+              ],
+              [
+                4040,
+                9.8
+              ]
+            ],
+            "tone": "red"
+          },
+          {
+            "name": "Global Grad Norm",
+            "points": [
+              [
+                3940,
+                0.4
+              ],
+              [
+                3950,
+                0.41
+              ],
+              [
+                3960,
+                0.43
+              ],
+              [
+                3970,
+                0.4
+              ],
+              [
+                3980,
+                0.4
+              ],
+              [
+                3990,
+                0.42
+              ],
+              [
+                4000,
+                9.8
+              ],
+              [
+                4010,
+                9.8
+              ],
+              [
+                4020,
+                9.8
+              ],
+              [
+                4030,
+                9.8
+              ],
+              [
+                4040,
+                9.8
+              ]
+            ],
+            "style": "dashed",
+            "tone": "blue"
+          }
+        ],
+        "subtitle": "step=4000 前 Loss 与 Grad Norm 平稳收敛；step=4000 瞬间跳变至 NaN（图中以 9.8 截断标示）",
+        "thresholds": [
+          {
+            "axis": "x",
+            "label": "gpu-040 Xid 48 DBE",
+            "tone": "amber",
+            "value": 4000
+          }
+        ],
+        "title": "单卡 Xid 48 ECC 双比特错误经 1 次 AllReduce 污染全部 512 卡",
+        "type": "series_plot",
+        "x_label": "训练步数",
+        "x_unit": "step",
+        "y_label": "Loss / Grad Norm（9.8 表示 NaN）",
+        "y_unit": "",
+        "zones": [
+          {
+            "label": "NaN 污染空烧期",
+            "tone": "red",
+            "x1": 3995,
+            "x2": 4040
+          }
+        ]
+      },
+      "red_herrings": [
+        {
+          "claim": "学习率调度或数据集中混入坏样本导致梯度爆炸",
+          "evidence": "在 AllReduce 之前，其余 511 个数据并行 Rank 的梯度范数均在 0.41–0.44 之间平稳收敛，回放相同 batch 在健康卡上 100% 有限无溢出。",
+          "falsified": true
+        },
+        {
+          "claim": "若发生 GPU 硬件错误进程应当立即崩溃退出",
+          "evidence": "部分内存区域发生 DBE（Xid 48/95）或计算单元静默位翻转（SDC）不会强制 SIGKILL 全部 CUDA 上下文，仅向 BF16/FP32 寄存器注入 Inf/NaN，并在 1 次 AllReduce 内广播污染全部 512 卡。",
+          "falsified": true
+        }
+      ],
+      "root_cause": {
+        "mechanism": "节点 gpu-040 的 5 号卡（Rank 317）在第 4000 步发生 HBM 双比特未纠正 ECC 错误（Xid 48/95，3 次 DBE，Row Remapping 待重启生效），向局部梯度张量注入 Inf/NaN；同步 Ring AllReduce 按 IEEE-754 语义在单步内将 NaN 传染至全部 512 卡，且训练框架缺少单卡前向/反向前置有限性拦截与 Xid 熔断，导致空烧算力。",
+        "metrics": {
+          "culprit_rank": 317,
+          "healthy_pre_allreduce_ranks": 511,
+          "infected_ranks_after_1_step": 512,
+          "nan_step": 4000,
+          "uncorrected_ecc_dbe": 3,
+          "xid_code": 48
+        }
+      },
+      "slug": "18-gpu-xid-ecc-silent-nan",
+      "snapshots": [
+        {
+          "cmd": "pdsh -w gpu-[001-064] 'dmesg -T | grep -E \"NVRM: Xid|DBE\"' | head -n 4",
+          "output": "gpu-040: [Mon Sep 14 05:19:29 2026] NVRM: Xid (PCI:0000:86:00): 48, pid=44102, An uncorrectable double bit error (DBE) has been detected on GPU (05 00 00)\ngpu-040: [Mon Sep 14 05:19:29 2026] NVRM: Xid (PCI:0000:86:00): 95, Uncontained ECC error, page retirement pending"
+        },
+        {
+          "cmd": "nvidia-smi -i 5 --query-gpu=ecc.errors.uncorrected.volatile.total,remapped_rows.pending,remapped_rows.failure --format=csv",
+          "output": "ecc.errors.uncorrected.volatile.total, remapped_rows.pending, remapped_rows.failure\n3, 1, 0"
+        },
+        {
+          "cmd": "python3 tools/check_rank_grads.py --step 4000 --pre-allreduce",
+          "output": "pre-allreduce finite ranks: 511/512 (max_grad_norm=0.44)\npre-allreduce NaN/Inf rank: [317] (host=gpu-040, local_gpu=5, max_abs=inf)\npost-allreduce NaN ranks:   512/512 (IEEE-754 NaN propagation in 1 collective)"
+        }
+      ],
+      "title": "第 4000 步 Loss 突现 NaN 且进程不退出：单卡 ECC 静默位翻转经 AllReduce 传染全局"
+    }
+  ],
+  "schema_version": "1.0",
+  "seed": 42
+}

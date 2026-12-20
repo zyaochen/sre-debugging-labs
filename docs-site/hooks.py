@@ -19,6 +19,7 @@ the source files are never changed.
 
 import os
 import re
+import shutil
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -196,3 +197,11 @@ def on_post_build(config):
         raise ValueError("search worker not found")
     for path in workers:
         path.write_text(_patch_lunr(path.read_text(encoding="utf-8")), encoding="utf-8")
+
+    root = Path(config["config_file_path"]).parent
+    src_playground = root / "playground"
+    if src_playground.is_dir():
+        dst_playground = Path(config["site_dir"]) / "playground"
+        if dst_playground.exists():
+            shutil.rmtree(dst_playground)
+        shutil.copytree(src_playground, dst_playground)
