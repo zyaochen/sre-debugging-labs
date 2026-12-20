@@ -73,7 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     expected = json.dumps(bundle, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     if args.check:
         if not args.out.is_file() or args.out.read_text(encoding="utf-8") != expected:
-            print(f"STALE: {args.out} differs from forensics.py output", file=sys.stderr)
+            print(
+                f"STALE: {args.out} differs from forensics.py output", file=sys.stderr
+            )
             return 1
         print(f"OK: {args.out} matches forensics.py ({len(bundle['cases'])} cases)")
         return 0
