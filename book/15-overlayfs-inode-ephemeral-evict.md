@@ -20,7 +20,7 @@ python3 tools/forensics.py overlayfs_inode_evict --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照同时采集 `/var/lib/containerd` 的块空间视图（`df -h`）与索引节点视图（`df -i`），正面击穿「空间还剩六成」的表象 [[13]](https://man7.org/linux/man-pages/man1/df.1.html)：
+第一组快照同时采集 `/var/lib/containerd` 的块空间视图（`df -h`）与索引节点视图（`df -i`），正面击穿「空间还剩六成」的表象 [[1]](https://man7.org/linux/man-pages/man1/df.1.html)：
 
 ```text
 $ df -h /var/lib/containerd && df -i /var/lib/containerd
@@ -32,7 +32,7 @@ Filesystem       Inodes    IUsed  IFree IUse% Mounted on
 
 这两段输出放在一起形成了极强的视觉冲击。上半部分 `df -h` 显示 NVMe 分区 `/dev/nvme1n1p1` 总容量 500 GB、已用 192 GB、剩余 308 GB，使用率 38%（精确值 38.4%），距离绝大多数运维团队默认的 80% 或 85% 磁盘告警线还有超过 40 个百分点的缓冲。下半部分 `df -i` 却彻底揭开了底牌：同一块挂载点 `/var/lib/containerd` 的总 inode 数固定为 4,194,304，当前已用 4,194,304，可用数 `IFree` 为 0，`IUse%` 达到 100%。在 POSIX 文件系统语义下，新建任何普通文件、目录、符号链接或设备节点都必须先分配一个空闲 inode，此时内核 VFS 层的 `ext4_new_inode` 路径会直接返回 `-ENOSPC`，用户态工具则将其统一翻译为令人误解的报错文案 `No space left on device`。
 
-第二组快照深入 containerd 的 OverlayFS 快照器根目录，利用 `find` 输出所有目录路径并按出现频次降序聚合，在数秒内定位吃掉数百万 inode 的确切容器读写层 [[6]](https://docs.kernel.org/filesystems/overlayfs.html) [[16]](https://github.com/containerd/containerd/blob/main/docs/garbage-collection.md)：
+第二组快照深入 containerd 的 OverlayFS 快照器根目录，利用 `find` 输出所有目录路径并按出现频次降序聚合，在数秒内定位吃掉数百万 inode 的确切容器读写层 [[2]](https://docs.kernel.org/filesystems/overlayfs.html) [[3]](https://github.com/containerd/containerd/blob/main/docs/garbage-collection.md)：
 
 ```text
 $ find /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots -type f -printf '%h\n' | sort | uniq -c | sort -rn | head -n 3
@@ -43,7 +43,7 @@ $ find /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots -typ
 
 说明一下命令细节：由于泄漏文件位于快照根目录下方第 5 层（`snapshots/48912/fs/tmp/php-sess-cache/<file>`），不能加 `-maxdepth 2` 或 `-maxdepth 4` 截断遍历，必须用 `-type f -printf '%h\n'` 下钻到真实文件层再按父目录聚合排序。排在第一位的 `snapshots/48912/fs/tmp/php-sess-cache` 独占 3,612,480 个文件，单个目录就吞掉了整块 500 GB 分区 86.1% 的 inode 资源。排在第二位的 `snapshots/44102/fs/var/cache/nginx` 仅占 142,100 个文件（3.39%），排在第三位的 `snapshots/39004/fs/usr/lib` 占 31,200 个文件（0.74%），二者均属于正常 Web 缓存或基础镜像共享库规模，与排名第一的 361 万个文件相差整整一个半数量级。这里最关键的信号是路径前缀 `.../snapshots/48912/fs/`：它代表某个活跃容器的 OverlayFS `upperdir`（可写层），意味着业务把高频生成的临时会话缓存直接写进了容器根文件系统，而没有挂载独立的 `emptyDir` 卷。
 
-第三组快照组合检查已删除但仍被进程打开的幽灵文件描述符数量（`lsof +L1`），以及 kubelet 写入 API Server 的节点压力详情（`kubectl describe node`）[[1]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) [[14]](https://man7.org/linux/man-pages/man8/lsof.8.html)：
+第三组快照组合检查已删除但仍被进程打开的幽灵文件描述符数量（`lsof +L1`），以及 kubelet 写入 API Server 的节点压力详情（`kubectl describe node`）[[4]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) [[5]](https://man7.org/linux/man-pages/man8/lsof.8.html)：
 
 ```text
 $ lsof +L1 | grep -c deleted && kubectl describe node node-worker-412 | grep -A2 DiskPressure
@@ -69,7 +69,7 @@ DiskPressure   True   KubeletHasDiskPressure   imagefs.inodesFree < 5% (0.4% rem
 
 先看盲目重启（含 `reboot` 或 `systemctl restart containerd`）的后果：重启会瞬间终止所有持有 1,842 个 `deleted` 句柄的进程，内核清空 ext4 孤儿链表并销毁 `/proc/<pid>/fd` 映射，导致团队彻底失去已删句柄的进程归属；同时 containerd 启动回收可能顺手抹掉 `snapshots/48912` 与原业务 Pod 的对应关系。更糟的是，泄漏源头若来自 Deployment 副本集里的定时任务，缺陷代码在其他节点重新拉起后，约 18 到 20 小时后会再次打爆 inode。
 
-再看在 361 万小文件目录下直接执行 `rm -rf .../php-sess-cache/*` 的风险：Shell 会先将 `*` 展开成 3,612,480 条路径名拼进参数数组，调用 `execve(2)` 时直接撞碎内核 `ARG_MAX` 上限（默认约 2 MiB），报错 `Argument list too long`（`E2BIG`）[[15]](https://man7.org/linux/man-pages/man2/execve.2.html)。即使改删整个父目录，单线程递归删除数百万条 ext4 目录项也会长时间霸占目录 inode 锁（`i_rwsem`），既拖慢同机健康容器的元数据读写，又可能因为删掉 `/tmp/php-sess-cache` 骨架让业务连续报 `ENOENT`。
+再看在 361 万小文件目录下直接执行 `rm -rf .../php-sess-cache/*` 的风险：Shell 会先将 `*` 展开成 3,612,480 条路径名拼进参数数组，调用 `execve(2)` 时直接撞碎内核 `ARG_MAX` 上限（默认约 2 MiB），报错 `Argument list too long`（`E2BIG`）[[6]](https://man7.org/linux/man-pages/man2/execve.2.html)。即使改删整个父目录，单线程递归删除数百万条 ext4 目录项也会长时间霸占目录 inode 锁（`i_rwsem`），既拖慢同机健康容器的元数据读写，又可能因为删掉 `/tmp/php-sess-cache` 骨架让业务连续报 `ENOENT`。
 
 另外，当 `/var/lib/containerd` 空闲 inode 归零且与 `/` 共用分区时，把取证结果重定向到 `/tmp` 本身就会报 `ENOSPC`。因此现场保全脚本必须把输出写进内存挂载点 `/dev/shm`——它拥有独立的 `tmpfs` 内存 inode 池，不受磁盘表满影响。
 
@@ -127,7 +127,7 @@ ionice -c 3 nice -n 19 rsync -a --delete "${EMPTY_DIR}/" "${TARGET}/" && rmdir "
 在 NVMe 盘上清空 361 万个文件约需 35 到 90 秒；启动十几秒后 `df -i` 的 `IFree` 就会迅速回升，新容器创建随之恢复。
 
 3. **优雅释放 1,842 个已删未关句柄**：按 `lsof-deleted-top-pids.txt` 检查对应进程。对支持热重开文件句柄的服务（如 Nginx 发 `USR1`、PHP-FPM 发 `USR2`）直接发送重载信号即可在不中断连接下关闭旧 fd；对普通业务容器则通过 `kubectl delete pod` 或滚动重启，让进程优雅退出触发内核自动 `close()` 并归还全部孤儿 inode。
-4. **等待防抖周期后再解除隔离**：验证 `df -i` 回落至 30% 以下且 `lsof +L1` 归零后，等待 kubelet 默认 5 分钟的 `--eviction-pressure-transition-period` 防抖期结束 [[1]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)，确认 `DiskPressure=False` 再执行 `kubectl uncordon node-worker-412`。
+4. **等待防抖周期后再解除隔离**：验证 `df -i` 回落至 30% 以下且 `lsof +L1` 归零后，等待 kubelet 默认 5 分钟的 `--eviction-pressure-transition-period` 防抖期结束 [[4]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)，确认 `DiskPressure=False` 再执行 `kubectl uncordon node-worker-412`。
 
 ## 假线索证伪与假设树排除
 
@@ -167,7 +167,7 @@ find /var/log /var/lib/containerd -xdev -type f -size +1G -ls 2>/dev/null | head
 
 ### 第 7–10 分钟：证伪潜在假说 H-3（XFS Project Quota 与容器 rootfs 配额）
 
-不少生产节点采用 XFS 并开启 `pquota`（Project Quota），为每个容器的可写层施加独立配额；一旦单容器撞墙，同样会报 `ENOSPC` 而 `df -h` 看似充裕。验证这条分支只需检查文件系统类型、挂载选项与超级块信息 [[7]](https://docs.kernel.org/filesystems/ext4/overview.html) [[9]](https://docs.kernel.org/admin-guide/xfs.html)：
+不少生产节点采用 XFS 并开启 `pquota`（Project Quota），为每个容器的可写层施加独立配额；一旦单容器撞墙，同样会报 `ENOSPC` 而 `df -h` 看似充裕。验证这条分支只需检查文件系统类型、挂载选项与超级块信息 [[7]](https://docs.kernel.org/filesystems/ext4/overview.html) [[8]](https://docs.kernel.org/admin-guide/xfs.html)：
 
 ```bash
 findmnt -no SOURCE,FSTYPE,OPTIONS /var/lib/containerd
@@ -206,45 +206,45 @@ kubectl get pods -A --field-selector spec.nodeName=node-worker-412,status.phase=
 
 Linux 文件系统对 inode 的管理分为「格式化静态定死」与「运行时动态分配」两大流派，直接决定了节点面对小文件风暴时的抗压上限。
 
-ext4 沿用了块组（Block Group）静态布局 [[7]](https://docs.kernel.org/filesystems/ext4/overview.html)。执行 `mkfs.ext4 /dev/nvme1n1p1` 时，工具会依据 `-i bytes-per-inode` 或 `-N number-of-inodes` 参数在每个块组头部预先划出固定大小的 inode table [[10]](https://man7.org/linux/man-pages/man8/mke2fs.8.html)。格式化完成后，总 inode 数即永久写死在超级块里，既不能在运行时将剩余 308 GB 空闲数据块临时转为 inode，也无法在线调高 inode 比例。
+ext4 沿用了块组（Block Group）静态布局 [[7]](https://docs.kernel.org/filesystems/ext4/overview.html)。执行 `mkfs.ext4 /dev/nvme1n1p1` 时，工具会依据 `-i bytes-per-inode` 或 `-N number-of-inodes` 参数在每个块组头部预先划出固定大小的 inode table [[9]](https://man7.org/linux/man-pages/man8/mke2fs.8.html)。格式化完成后，总 inode 数即永久写死在超级块里，既不能在运行时将剩余 308 GB 空闲数据块临时转为 inode，也无法在线调高 inode 比例。
 
 本案例中 `/dev/nvme1n1p1` 的总 inode 数为 4,194,304（恰好为 $`2^{22}`$）。在许多云节点装机模板里，运维团队会对 500 GB 数据盘套用 `mke2fs.conf` 大文件调优参数（例如 `-i 131072`，512 GiB 裸盘 / 500 GB 可用分区恰好得出 $`512\text{ GiB} / 128\text{ KiB} = 4\,194\,304`$；而默认 `-i 16384` 在 64 GiB 根分区上同样只有 4,194,304 个 inode）。存放几百 MB 镜像 tar 包时这绰绰有余；一旦业务持续写入 128 B 小文件，平均文件尺寸比预设比例小了 1,000 倍，数据块未过半，静态 inode 表就会率先耗尽。
 
-相比之下，XFS 将磁盘划为多个并行分配组（AG），运行时按需从空闲块中以 64 个 inode 为一簇动态分配 [[9]](https://docs.kernel.org/admin-guide/xfs.html)。默认 `imaxpct=25` 允许最多把 25% 磁盘空间动态用于 inode（500 GB 磁盘理论上可分配逾 2.5 亿个 512 B inode，为本案例 ext4 上限的 60 倍），且可通过 `xfs_growfs -m` 在线调大。只要格式化开启 `-n ftype=1` 以在目录项保存 `d_type` 供 OverlayFS 识别 whiteout，XFS 就能把小文件打爆 inode 的天花板抬高两个数量级 [[11]](https://man7.org/linux/man-pages/man8/mkfs.xfs.8.html)。
+相比之下，XFS 将磁盘划为多个并行分配组（AG），运行时按需从空闲块中以 64 个 inode 为一簇动态分配 [[8]](https://docs.kernel.org/admin-guide/xfs.html)。默认 `imaxpct=25` 允许最多把 25% 磁盘空间动态用于 inode（500 GB 磁盘理论上可分配逾 2.5 亿个 512 B inode，为本案例 ext4 上限的 60 倍），且可通过 `xfs_growfs -m` 在线调大。只要格式化开启 `-n ftype=1` 以在目录项保存 `d_type` 供 OverlayFS 识别 whiteout，XFS 就能把小文件打爆 inode 的天花板抬高两个数量级 [[10]](https://man7.org/linux/man-pages/man8/mkfs.xfs.8.html)。
 
 ### 第二层：OverlayFS 读写层、copy-up 与 whiteout 的 inode 放大效应
 
-在 containerd 默认的 `io.containerd.snapshotter.v1.overlayfs` 驱动下，容器根视图 `merged` 由只读镜像层（`lowerdir`）、容器独占可写层（`upperdir`，即 `snapshots/<id>/fs`）及原子重命名暂存目录（`workdir`）联合挂载而成 [[6]](https://docs.kernel.org/filesystems/overlayfs.html)。这一设计引入了三个隐蔽的 inode 放大器：
+在 containerd 默认的 `io.containerd.snapshotter.v1.overlayfs` 驱动下，容器根视图 `merged` 由只读镜像层（`lowerdir`）、容器独占可写层（`upperdir`，即 `snapshots/<id>/fs`）及原子重命名暂存目录（`workdir`）联合挂载而成 [[2]](https://docs.kernel.org/filesystems/overlayfs.html)。这一设计引入了三个隐蔽的 inode 放大器：
 
-1. **未挂独立卷的临时写入穿透至宿主机 `imagefs`**：容器未为 `/tmp` 声明 `emptyDir` 时，应用写入 `/tmp/php-sess-cache` 的每个 128 B 文件都会直接落入宿主机 `upperdir`，与同机所有 Pod 和镜像共用 4,194,304 上限的 ext4 inode 表 [[2]](https://kubernetes.io/docs/concepts/storage/ephemeral-storage/)。
-2. **修改只读层文件触发 copy-up**：哪怕只修改 `lowerdir` 文件的 1 个字节或权限位，OverlayFS 都必须先将其整文件复制到 `upperdir` 并分配一个新 inode [[6]](https://docs.kernel.org/filesystems/overlayfs.html)。
-3. **删除只读层文件反增 inode（whiteout 机制）**：删除来自 `lowerdir` 的文件时，内核无法修改共享只读层，只能在 `upperdir` 新建主次设备号为 `0/0` 的字符设备（whiteout）遮蔽底层对象，重建目录还需附带 `trusted.overlay.opaque="y"` 扩展属性 [[6]](https://docs.kernel.org/filesystems/overlayfs.html)。删除底层文件反而净增 1 个 `upperdir` inode，在剩余 0.4% 临界态下甚至会加速锁死。
+1. **未挂独立卷的临时写入穿透至宿主机 `imagefs`**：容器未为 `/tmp` 声明 `emptyDir` 时，应用写入 `/tmp/php-sess-cache` 的每个 128 B 文件都会直接落入宿主机 `upperdir`，与同机所有 Pod 和镜像共用 4,194,304 上限的 ext4 inode 表 [[11]](https://kubernetes.io/docs/concepts/storage/ephemeral-storage/)。
+2. **修改只读层文件触发 copy-up**：哪怕只修改 `lowerdir` 文件的 1 个字节或权限位，OverlayFS 都必须先将其整文件复制到 `upperdir` 并分配一个新 inode [[2]](https://docs.kernel.org/filesystems/overlayfs.html)。
+3. **删除只读层文件反增 inode（whiteout 机制）**：删除来自 `lowerdir` 的文件时，内核无法修改共享只读层，只能在 `upperdir` 新建主次设备号为 `0/0` 的字符设备（whiteout）遮蔽底层对象，重建目录还需附带 `trusted.overlay.opaque="y"` 扩展属性 [[2]](https://docs.kernel.org/filesystems/overlayfs.html)。删除底层文件反而净增 1 个 `upperdir` inode，在剩余 0.4% 临界态下甚至会加速锁死。
 
 ![128B 会话小文件泄漏如何经 OverlayFS 与 ext4 引发 27 Pod 连环驱逐](assets/15-overlayfs-inode-ephemeral-evict/fig-03.svg)
 
 ### 第三层：POSIX `unlink(2)` 与已删未关句柄的内核引用计数
 
-为什么现场排查除了清理 361 万个可见文件，还必须专门处置 `lsof +L1` 查出的 1,842 个 `deleted` 文件描述符？答案藏在 Linux VFS（虚拟文件系统）管理磁盘对象生命周期的双引用计数模型里 [[12]](https://man7.org/linux/man-pages/man2/unlink.2.html) [[8]](https://docs.kernel.org/filesystems/ext4/inodes.html)。
+为什么现场排查除了清理 361 万个可见文件，还必须专门处置 `lsof +L1` 查出的 1,842 个 `deleted` 文件描述符？答案藏在 Linux VFS（虚拟文件系统）管理磁盘对象生命周期的双引用计数模型里 [[12]](https://man7.org/linux/man-pages/man2/unlink.2.html) [[13]](https://docs.kernel.org/filesystems/ext4/inodes.html)。
 
 在内核中，一个文件背后的 ext4 inode 能否真正被回收并归还到空闲位图，同时受两个计数器约束：
 
 - **磁盘目录项硬链接计数（`i_nlink`）**：记录文件系统目录树中有多少个路径名指向该 inode。普通文件创建时 `i_nlink = 1`。当应用或清理脚本调用 `unlink(2)`（即 `rm` 命令底层系统调用）时，内核仅仅是把对应的目录项从父目录移除，并将 `i_nlink` 减 1。
 - **内核内存打开引用计数（`i_count` / `struct file` 的 `f_count`）**：记录当前系统中有多少个进程的文件描述符表项（或内存映射 `mmap`）仍然指向该打开文件对象。
 
-只有当 `i_nlink == 0` 且内存打开引用全部归零（所有打开该文件的进程都调用了 `close(2)` 或退出）时，内核 VFS 才会触发 `iput_final()` → `ext4_evict_inode()`，真正截断数据块并将该 inode 编号标记回空闲位图。在 `i_nlink == 0` 但仍有进程持有打开句柄的窗口期里，ext4 会把这个 inode 挂入超级块维护的孤儿链表（Orphan List）以防掉电不一致 [[8]](https://docs.kernel.org/filesystems/ext4/inodes.html)。此时站在用户态工具的视角会出现一种经典的「幽灵分歧」：`ls`、`find` 与 `du` 走的是目录树遍历，因为目录项已经消失，它们完全看不见这 1,842 个文件；而 `df -i` 与 `statfs(2)` 读的是文件系统超级块的全局空闲计数器，这 1,842 个孤儿 inode 依然实打实地算在 `IUsed` 里，只有通过扫描 `/proc/<pid>/fd` 的 `lsof +L1` 才能把它们揪出来 [[14]](https://man7.org/linux/man-pages/man8/lsof.8.html)。
+只有当 `i_nlink == 0` 且内存打开引用全部归零（所有打开该文件的进程都调用了 `close(2)` 或退出）时，内核 VFS 才会触发 `iput_final()` → `ext4_evict_inode()`，真正截断数据块并将该 inode 编号标记回空闲位图。在 `i_nlink == 0` 但仍有进程持有打开句柄的窗口期里，ext4 会把这个 inode 挂入超级块维护的孤儿链表（Orphan List）以防掉电不一致 [[13]](https://docs.kernel.org/filesystems/ext4/inodes.html)。此时站在用户态工具的视角会出现一种经典的「幽灵分歧」：`ls`、`find` 与 `du` 走的是目录树遍历，因为目录项已经消失，它们完全看不见这 1,842 个文件；而 `df -i` 与 `statfs(2)` 读的是文件系统超级块的全局空闲计数器，这 1,842 个孤儿 inode 依然实打实地算在 `IUsed` 里，只有通过扫描 `/proc/<pid>/fd` 的 `lsof +L1` 才能把它们揪出来 [[5]](https://man7.org/linux/man-pages/man8/lsof.8.html)。
 
 ![OverlayFS 写时复制与 POSIX 引用计数状态机：为何 unlink 后 inode 仍被钉死](assets/15-overlayfs-inode-ephemeral-evict/fig-04.svg)
 
 ### 第四层：Kubelet `imagefs.inodesFree` 驱逐逻辑与 27 Pod 连环雪崩
 
-最后将视角拉回 Kubernetes 节点控制面。kubelet 的驱逐管理器（Eviction Manager）会按 `housekeepingInterval`（默认 10 秒）轮询 cAdvisor 汇总的宿主机文件系统指标，并根据 `/var/lib/kubelet`（`nodefs`）与容器运行时镜像及可写层目录 `/var/lib/containerd`（`imagefs`）是否处于独立分区分别跟踪可用字节与可用 inode 比例 [[1]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)。
+最后将视角拉回 Kubernetes 节点控制面。kubelet 的驱逐管理器（Eviction Manager）会按 `housekeepingInterval`（默认 10 秒）轮询 cAdvisor 汇总的宿主机文件系统指标，并根据 `/var/lib/kubelet`（`nodefs`）与容器运行时镜像及可写层目录 `/var/lib/containerd`（`imagefs`）是否处于独立分区分别跟踪可用字节与可用 inode 比例 [[4]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)。
 
 当节点配置了针对独立 `imagefs` 的硬驱逐阈值 `imagefs.inodesFree<5%`（与 kubelet 默认的 `nodefs.inodesFree<5%` 对齐，许多生产集群为防容器层撑爆独立数据盘均显式加上 `imagefs.inodesFree<5%`）后，一旦空闲 inode 占比跌破 5%：
 
 1. kubelet 立即将节点 `DiskPressure` 条件置为 `True`，并自动给节点打上 `node.kubernetes.io/disk-pressure:NoSchedule` 污点，阻止调度器继续分配新 Pod；
 2. 紧接着，kubelet 先尝试触发节点级镜像与停止容器的垃圾回收（Image GC / Container GC），试图夺回空闲 inode；
 3. 由于 361 万个小文件属于一个「仍在运行中（Running）」容器的活跃可写层 `upperdir`，镜像 GC 根本无权删除活跃容器的快照，垃圾回收几乎毫无收获，空闲比例继续滑落至 0.4%；
-4. kubelet 随即启动 Pod 驱逐循环，按既定优先级排序（先驱逐超出临时存储请求的 `BestEffort` 和 `Burstable` Pod，再依据资源使用与 PriorityClass 排序）逐个终止节点上的工作负载，累计将 27 个无辜业务 Pod 标为 `Evicted` [[1]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)。
+4. kubelet 随即启动 Pod 驱逐循环，按既定优先级排序（先驱逐超出临时存储请求的 `BestEffort` 和 `Burstable` Pod，再依据资源使用与 PriorityClass 排序）逐个终止节点上的工作负载，累计将 27 个无辜业务 Pod 标为 `Evicted` [[4]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)。
 
 更具破坏性的雪崩效应在于：如果引发泄漏的那个 PHP 业务 Pod 配置了较高的 PriorityClass、或归属 `Guaranteed` QoS、或被 Deployment 控制器在驱逐前夕抢先保活，kubelet 就会像「拔错了保险丝」一样先把节点上其他 27 个无辜服务逐个驱逐干净；即便最终轮到驱逐元凶 Pod，在空闲 inode 已经归零（`IFree=0`）的极端状态下，部分依赖写入临时状态文件的清理钩子甚至无法顺利完成容器清理，导致节点在 `DiskPressure=True` 的泥潭里持续卡死，直到人工介入流式清盘并释放已删句柄。
 
@@ -301,7 +301,7 @@ $$
 
 折合 500 GB 磁盘容量的比例仅为 $`462.4\text{ MB} / 500\,000\text{ MB} = 0.092\%`$（与取证脚本汇总中约 460 MB 逻辑占用吻合）。
 
-按 ext4 4 KiB 物理块分配计算，在默认 4 KiB 块大小且未启用 `inline_data`（或因 OverlayFS 附加 `trusted.overlay.*` 扩展属性挤压了 256 B inode 内联空间）的标准配置下，每个非空普通文件至少占用 1 个 4,096 B 数据块 [[8]](https://docs.kernel.org/filesystems/ext4/inodes.html)：
+按 ext4 4 KiB 物理块分配计算，在默认 4 KiB 块大小且未启用 `inline_data`（或因 OverlayFS 附加 `trusted.overlay.*` 扩展属性挤压了 256 B inode 内联空间）的标准配置下，每个非空普通文件至少占用 1 个 4,096 B 数据块 [[13]](https://docs.kernel.org/filesystems/ext4/inodes.html)：
 
 $$
 S_{\text{block}} = 3\,612\,480 \times 4\,096\text{ B} = 14\,796\,718\,080\text{ B} \approx 13.78\text{ GiB} \approx 14.8\text{ GB}
@@ -390,7 +390,7 @@ lsof +L1 2>/dev/null | awk 'NR>1 && /deleted/ {print $1, $2}' \
 
 要彻底斩断「单个容器小文件泄漏 → 拖垮整台宿主机 → 驱逐 27 个无辜业务 Pod」的爆炸半径传导链，必须从 Pod 沙箱约束、宿主机文件系统选型、kubelet 驱逐策略与监控前置告警四个层面同时落锁。
 
-1. **Pod 规约层：强制启用 `readOnlyRootFilesystem: true`，所有临时写入收口到带 `sizeLimit` 的 `emptyDir` 与 `ephemeral-storage` 上限**。这是把爆炸半径锁死在单 Pod 边界内的最高性价比改造 [[2]](https://kubernetes.io/docs/concepts/storage/ephemeral-storage/) [[3]](https://kubernetes.io/docs/concepts/storage/volumes/) [[5]](https://kubernetes.io/docs/concepts/security/pod-security-standards/)。开启只读根文件系统后，容器进程根本无法再向 OverlayFS `upperdir` 写入任何临时文件；对于确实需要写会话或缓存的 `/tmp/php-sess-cache`，显式挂载独立的 `emptyDir` 卷并设置 `sizeLimit`（对于极高频 128 B 零散会话文件，更推荐改写至外部 Redis 或使用带严格 `sizeLimit` 的内存介质 `medium: Memory`，注意 `medium: Memory` 会计入容器内存 cgroup 上限，需同步评估 `limits.memory`），同时在容器 `resources` 中声明 `ephemeral-storage` 配额，让超限容器第一时间被 kubelet 精准单独驱逐，绝不波及同机邻居 [[4]](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)：
+1. **Pod 规约层：强制启用 `readOnlyRootFilesystem: true`，所有临时写入收口到带 `sizeLimit` 的 `emptyDir` 与 `ephemeral-storage` 上限**。这是把爆炸半径锁死在单 Pod 边界内的最高性价比改造 [[11]](https://kubernetes.io/docs/concepts/storage/ephemeral-storage/) [[14]](https://kubernetes.io/docs/concepts/storage/volumes/) [[15]](https://kubernetes.io/docs/concepts/security/pod-security-standards/)。开启只读根文件系统后，容器进程根本无法再向 OverlayFS `upperdir` 写入任何临时文件；对于确实需要写会话或缓存的 `/tmp/php-sess-cache`，显式挂载独立的 `emptyDir` 卷并设置 `sizeLimit`（对于极高频 128 B 零散会话文件，更推荐改写至外部 Redis 或使用带严格 `sizeLimit` 的内存介质 `medium: Memory`，注意 `medium: Memory` 会计入容器内存 cgroup 上限，需同步评估 `limits.memory`），同时在容器 `resources` 中声明 `ephemeral-storage` 配额，让超限容器第一时间被 kubelet 精准单独驱逐，绝不波及同机邻居 [[16]](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)：
 
 ```yaml
 apiVersion: apps/v1
@@ -420,7 +420,7 @@ spec:
             sizeLimit: "512Mi"
 ```
 
-2. **宿主机存储层：containerd 数据盘统一采用 XFS（`ftype=1`）替代 ext4，并隔离 `/var/lib/containerd` 与根分区**。在集群节点装机模板中，务必把 `/var/lib/containerd` 挂在独立的物理 NVMe 分区上，并使用 `mkfs.xfs -n ftype=1` 格式化，以获得动态 inode 分配能力，彻底消除 ext4 格式化时锁死 419 万上限的结构性脆点 [[9]](https://docs.kernel.org/admin-guide/xfs.html) [[11]](https://man7.org/linux/man-pages/man8/mkfs.xfs.8.html)。如果集群需要通过 containerd 启用容器级 `overlayfs` 磁盘限额，还可在挂载选项中一并加上 `pquota`（Project Quota），从文件系统底层对每个容器可写层的块与文件数量施加硬隔离。若受历史遗留约束短期内仍必须使用 ext4，格式化时严禁对容器数据盘套用 128 KiB/inode 的大文件模板，至少恢复为 `-i 8192` 或 `-i 16384`，并严格限制单机最大 Pod 密度。
+2. **宿主机存储层：containerd 数据盘统一采用 XFS（`ftype=1`）替代 ext4，并隔离 `/var/lib/containerd` 与根分区**。在集群节点装机模板中，务必把 `/var/lib/containerd` 挂在独立的物理 NVMe 分区上，并使用 `mkfs.xfs -n ftype=1` 格式化，以获得动态 inode 分配能力，彻底消除 ext4 格式化时锁死 419 万上限的结构性脆点 [[8]](https://docs.kernel.org/admin-guide/xfs.html) [[10]](https://man7.org/linux/man-pages/man8/mkfs.xfs.8.html)。如果集群需要通过 containerd 启用容器级 `overlayfs` 磁盘限额，还可在挂载选项中一并加上 `pquota`（Project Quota），从文件系统底层对每个容器可写层的块与文件数量施加硬隔离。若受历史遗留约束短期内仍必须使用 ext4，格式化时严禁对容器数据盘套用 128 KiB/inode 的大文件模板，至少恢复为 `-i 8192` 或 `-i 16384`，并严格限制单机最大 Pod 密度。
 
 ```bash
 # 生产节点初始化推荐：独立数据盘格式化为 XFS（显式校验 ftype=1 并开启 pquota 支持）
@@ -429,7 +429,7 @@ mount -o defaults,noatime,pquota /dev/nvme1n1p1 /var/lib/containerd
 xfs_info /var/lib/containerd | grep -E "ftype=1|imaxpct"
 ```
 
-3. **节点控制面层：分层配置 kubelet 软硬驱逐阈值与镜像 GC 水位**。将 `/var/lib/kubelet`（`nodefs`）、`/var/lib/containerd`（`imagefs`）与 `/var/log` 独立分区隔离，在 kubelet 中配好软驱逐宽限期与硬驱逐红线，并保持 `imageGCHighThresholdPercent` 合理（如 80%/70%），及时回收已退出容器快照与悬空镜像层 [[1]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) [[16]](https://github.com/containerd/containerd/blob/main/docs/garbage-collection.md)。同时审计 `logrotate` 配置，确保日志切分后向进程发送正确重开信号，避免已删未关句柄长期堆积。
+3. **节点控制面层：分层配置 kubelet 软硬驱逐阈值与镜像 GC 水位**。将 `/var/lib/kubelet`（`nodefs`）、`/var/lib/containerd`（`imagefs`）与 `/var/log` 独立分区隔离，在 kubelet 中配好软驱逐宽限期与硬驱逐红线，并保持 `imageGCHighThresholdPercent` 合理（如 80%/70%），及时回收已退出容器快照与悬空镜像层 [[4]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) [[3]](https://github.com/containerd/containerd/blob/main/docs/garbage-collection.md)。同时审计 `logrotate` 配置，确保日志切分后向进程发送正确重开信号，避免已删未关句柄长期堆积。
 
 4. **可观测性与告警层：把 `node_filesystem_files_free` 与趋势预测装在 kubelet 5% 红线之前**。借助 Prometheus `node_exporter` 的 inode 指标建立双轨告警：
 
@@ -462,37 +462,37 @@ predict_linear(
 
 ## 参考文献
 
-[1] Kubernetes Documentation. Node-pressure Eviction (`DiskPressure`, `nodefs.inodesFree`, `imagefs.inodesFree`, hard/soft thresholds and transition periods). (https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)
+[1] Linux man-pages Project. `df(1)` — report file system space usage (`-h` block utilization vs `-i` inode utilization). [https://man7.org/linux/man-pages/man1/df.1.html](https://man7.org/linux/man-pages/man1/df.1.html)
 
-[2] Kubernetes Documentation. Local Ephemeral Storage (writable container layer, `emptyDir`, and `ephemeral-storage` resource tracking). (https://kubernetes.io/docs/concepts/storage/ephemeral-storage/)
+[2] Linux Kernel Documentation. Overlay Filesystem (`lowerdir`, `upperdir`, `workdir`, copy-up, and `0/0` char-device whiteouts). [https://docs.kernel.org/filesystems/overlayfs.html](https://docs.kernel.org/filesystems/overlayfs.html)
 
-[3] Kubernetes Documentation. Volumes (`emptyDir`, `sizeLimit`, and `medium: Memory` backing). (https://kubernetes.io/docs/concepts/storage/volumes/)
+[3] containerd Documentation. Garbage Collection and Snapshotter Metadata (`io.containerd.snapshotter.v1.overlayfs`). [https://github.com/containerd/containerd/blob/main/docs/garbage-collection.md](https://github.com/containerd/containerd/blob/main/docs/garbage-collection.md)
 
-[4] Kubernetes Documentation. Resource Management for Pods and Containers (requests, limits, and local ephemeral storage quotas). (https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
+[4] Kubernetes Documentation. Node-pressure Eviction (`DiskPressure`, `nodefs.inodesFree`, `imagefs.inodesFree`, hard/soft thresholds and transition periods). [https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)
 
-[5] Kubernetes Documentation. Pod Security Standards (`readOnlyRootFilesystem` and container filesystem hardening). (https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+[5] Linux man-pages Project. `lsof(8)` — list open files (`+L1` link count filtering for deleted open files). [https://man7.org/linux/man-pages/man8/lsof.8.html](https://man7.org/linux/man-pages/man8/lsof.8.html)
 
-[6] Linux Kernel Documentation. Overlay Filesystem (`lowerdir`, `upperdir`, `workdir`, copy-up, and `0/0` char-device whiteouts). (https://docs.kernel.org/filesystems/overlayfs.html)
+[6] Linux man-pages Project. `execve(2)` — execute program (`ARG_MAX` argument size limits and `E2BIG`). [https://man7.org/linux/man-pages/man2/execve.2.html](https://man7.org/linux/man-pages/man2/execve.2.html)
 
-[7] Linux Kernel Documentation. ext4 High Level Design (block groups, static inode tables, and directory indexing). (https://docs.kernel.org/filesystems/ext4/overview.html)
+[7] Linux Kernel Documentation. ext4 High Level Design (block groups, static inode tables, and directory indexing). [https://docs.kernel.org/filesystems/ext4/overview.html](https://docs.kernel.org/filesystems/ext4/overview.html)
 
-[8] Linux Kernel Documentation. ext4 Inodes (`i_links_count`, `inline_data`, orphan list, and on-disk inode layout). (https://docs.kernel.org/filesystems/ext4/inodes.html)
+[8] Linux Kernel Documentation. The SGI XFS Filesystem (dynamic inode allocation, allocation groups, `imaxpct`, and project quotas). [https://docs.kernel.org/admin-guide/xfs.html](https://docs.kernel.org/admin-guide/xfs.html)
 
-[9] Linux Kernel Documentation. The SGI XFS Filesystem (dynamic inode allocation, allocation groups, `imaxpct`, and project quotas). (https://docs.kernel.org/admin-guide/xfs.html)
+[9] Linux man-pages Project. `mke2fs(8)` — create an ext2/ext3/ext4 file system (`-i bytes-per-inode` and `-N number-of-inodes`). [https://man7.org/linux/man-pages/man8/mke2fs.8.html](https://man7.org/linux/man-pages/man8/mke2fs.8.html)
 
-[10] Linux man-pages Project. `mke2fs(8)` — create an ext2/ext3/ext4 file system (`-i bytes-per-inode` and `-N number-of-inodes`). (https://man7.org/linux/man-pages/man8/mke2fs.8.html)
+[10] Linux man-pages Project. `mkfs.xfs(8)` — construct an XFS filesystem (`-n ftype=1` requirement for OverlayFS `d_type`). [https://man7.org/linux/man-pages/man8/mkfs.xfs.8.html](https://man7.org/linux/man-pages/man8/mkfs.xfs.8.html)
 
-[11] Linux man-pages Project. `mkfs.xfs(8)` — construct an XFS filesystem (`-n ftype=1` requirement for OverlayFS `d_type`). (https://man7.org/linux/man-pages/man8/mkfs.xfs.8.html)
+[11] Kubernetes Documentation. Local Ephemeral Storage (writable container layer, `emptyDir`, and `ephemeral-storage` resource tracking). [https://kubernetes.io/docs/concepts/storage/ephemeral-storage/](https://kubernetes.io/docs/concepts/storage/ephemeral-storage/)
 
-[12] Linux man-pages Project. `unlink(2)` — delete a name and possibly the file it refers to (open file descriptor reference semantics). (https://man7.org/linux/man-pages/man2/unlink.2.html)
+[12] Linux man-pages Project. `unlink(2)` — delete a name and possibly the file it refers to (open file descriptor reference semantics). [https://man7.org/linux/man-pages/man2/unlink.2.html](https://man7.org/linux/man-pages/man2/unlink.2.html)
 
-[13] Linux man-pages Project. `df(1)` — report file system space usage (`-h` block utilization vs `-i` inode utilization). (https://man7.org/linux/man-pages/man1/df.1.html)
+[13] Linux Kernel Documentation. ext4 Inodes (`i_links_count`, `inline_data`, orphan list, and on-disk inode layout). [https://docs.kernel.org/filesystems/ext4/inodes.html](https://docs.kernel.org/filesystems/ext4/inodes.html)
 
-[14] Linux man-pages Project. `lsof(8)` — list open files (`+L1` link count filtering for deleted open files). (https://man7.org/linux/man-pages/man8/lsof.8.html)
+[14] Kubernetes Documentation. Volumes (`emptyDir`, `sizeLimit`, and `medium: Memory` backing). [https://kubernetes.io/docs/concepts/storage/volumes/](https://kubernetes.io/docs/concepts/storage/volumes/)
 
-[15] Linux man-pages Project. `execve(2)` — execute program (`ARG_MAX` argument size limits and `E2BIG`). (https://man7.org/linux/man-pages/man2/execve.2.html)
+[15] Kubernetes Documentation. Pod Security Standards (`readOnlyRootFilesystem` and container filesystem hardening). [https://kubernetes.io/docs/concepts/security/pod-security-standards/](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
 
-[16] containerd Documentation. Garbage Collection and Snapshotter Metadata (`io.containerd.snapshotter.v1.overlayfs`). (https://github.com/containerd/containerd/blob/main/docs/garbage-collection.md)
+[16] Kubernetes Documentation. Resource Management for Pods and Containers (requests, limits, and local ephemeral storage quotas). [https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
 
 ---
 

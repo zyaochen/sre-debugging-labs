@@ -4,7 +4,7 @@
 
 ## 核心结论
 
-当 MySQL InnoDB 核心在线主库在零发版、零流量突发、从库复制零延迟的前提下，突然出现单类点查分页 SQL 的 P99 暴涨数十倍且主库 CPU 飙升时，首要排查顺序应当跳过主从回源与硬件 I/O，直奔 `EXPLAIN ANALYZE` 核验实际执行计划，并同步检查 `SHOW ENGINE INNODB STATUS` 中的 `History list length` 与 `information_schema.INNODB_TRX` 里的长事务年龄 [[11]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-engine-innodb-status) [[12]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/analyze-and-explain-statements/explain-analyze)。一线排障中最容易踩中的认知盲区，是只看 `SHOW PROCESSLIST` 里的活跃查询：一个在 `REPEATABLE READ` 隔离级别下执行完只读查询后长时间处于 `Sleep` 状态的空闲事务（idle-in-tx），在活跃 SQL 列表里几乎隐身，却死死钉住了 InnoDB 的全局 `ReadView` 低水位，让后台 Purge 线程长达数十分钟无法回收任何旧版本 Undo 记录 [[1]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/read/read0read.cc) [[2]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0purge.cc)。
+当 MySQL InnoDB 核心在线主库在零发版、零流量突发、从库复制零延迟的前提下，突然出现单类点查分页 SQL 的 P99 暴涨数十倍且主库 CPU 飙升时，首要排查顺序应当跳过主从回源与硬件 I/O，直奔 `EXPLAIN ANALYZE` 核验实际执行计划，并同步检查 `SHOW ENGINE INNODB STATUS` 中的 `History list length` 与 `information_schema.INNODB_TRX` 里的长事务年龄 [[1]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-engine-innodb-status) [[2]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/analyze-and-explain-statements/explain-analyze)。一线排障中最容易踩中的认知盲区，是只看 `SHOW PROCESSLIST` 里的活跃查询：一个在 `REPEATABLE READ` 隔离级别下执行完只读查询后长时间处于 `Sleep` 状态的空闲事务（idle-in-tx），在活跃 SQL 列表里几乎隐身，却死死钉住了 InnoDB 的全局 `ReadView` 低水位，让后台 Purge 线程长达数十分钟无法回收任何旧版本 Undo 记录 [[3]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/read/read0read.cc) [[4]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0purge.cc)。
 
 本次现场取证的铁证由两组数据库内部快照共同闭合：`SHOW ENGINE INNODB STATUS` 暴露了来自 `10.24.8.19` 的 `bi_readonly` 会话（`MySQL thread id 481920`，事务号 `978412009`）已持续 `ACTIVE 5400 sec`，导致 `History list length` 膨胀至 4,204,752（较常态基线放大超过 350 倍），同时 `EXPLAIN ANALYZE` 证实核心订单查询已放弃原有的联合索引 `idx_user_created`，翻车改走 `idx_created_at` 逆向扫描 412,800 行才过滤出 18 行结果，单次执行耗时 264.9 ms、扫描放大高达 22,933.3 倍。止血纪律上，严禁在取证前直接重启主库（不仅会永久抹除长事务现场，还会因海量未刷脏页与巨型 Undo 链表触发漫长崩溃恢复），应先在 30 秒内保全引擎状态、事务表与真实执行算子，确认该只读空闲事务未产生写入修改后精准 `KILL 481920` 释放 `ReadView`，再视统计回收进度配合 `ANALYZE TABLE` 或语句级索引提示在 1 分钟内拉回执行计划，最终以 `READ COMMITTED` 降级、BI 独立副本隔离、空闲事务查杀与 `prefer_ordering_index=off` 形成长效防线。
 
@@ -20,7 +20,7 @@ python3 tools/forensics.py mysql_history_flip --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照采自主库 `order-db-primary` 的 InnoDB 标准监控输出，直接抽取事务号计数器、History List 长度与活跃事务头信息 [[11]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-engine-innodb-status)：
+第一组快照采自主库 `order-db-primary` 的 InnoDB 标准监控输出，直接抽取事务号计数器、History List 长度与活跃事务头信息 [[1]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-engine-innodb-status)：
 
 ```text
 $ mysql -e "SHOW ENGINE INNODB STATUS\G" | grep -E 'History list|Trx id counter|ACTIVE'
@@ -31,9 +31,9 @@ MySQL thread id 481920, query id 99214011 10.24.8.19 bi_readonly
 /* idle-in-tx after SELECT * FROM orders WHERE created_at >= ... */
 ```
 
-这五行输出已经把数据面最深层的病灶钉死在屏幕上。第一行 `Trx id counter 984120441` 表示 InnoDB 全局单调递增的事务序列号当前已经推进到 9.84 亿；第二行 `History list length 4204752` 表示回滚段中尚未被 Purge 线程回收的已提交修改事务链表长度飙升到了 420.47 万（健康在线库通常维持在数千至数万量级）[[6]](https://blog.jcole.us/2014/04/16/the-basics-of-the-innodb-undo-logging-and-history-system/)。第三至第五行直接点出了元凶：事务号 `978412009` 已经持续活跃 5400 秒（整整 90 分钟），距离当前全局事务号足足落后了 5,708,432 个事务 ID，归属来自 `10.24.8.19` 的 `bi_readonly` 连接（线程号 `481920`），在跑完一条 `SELECT * FROM orders WHERE created_at >= ...` 后便停留在事务内空闲状态，既未提交也未断开。
+这五行输出已经把数据面最深层的病灶钉死在屏幕上。第一行 `Trx id counter 984120441` 表示 InnoDB 全局单调递增的事务序列号当前已经推进到 9.84 亿；第二行 `History list length 4204752` 表示回滚段中尚未被 Purge 线程回收的已提交修改事务链表长度飙升到了 420.47 万（健康在线库通常维持在数千至数万量级）[[5]](https://blog.jcole.us/2014/04/16/the-basics-of-the-innodb-undo-logging-and-history-system/)。第三至第五行直接点出了元凶：事务号 `978412009` 已经持续活跃 5400 秒（整整 90 分钟），距离当前全局事务号足足落后了 5,708,432 个事务 ID，归属来自 `10.24.8.19` 的 `bi_readonly` 连接（线程号 `481920`），在跑完一条 `SELECT * FROM orders WHERE created_at >= ...` 后便停留在事务内空闲状态，既未提交也未断开。
 
-第二组快照采自对故障核心 SQL 的现场 `EXPLAIN ANALYZE` 实测，用于对比优化器估算与真实执行算子的行扫描代价 [[12]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/analyze-and-explain-statements/explain-analyze)：
+第二组快照采自对故障核心 SQL 的现场 `EXPLAIN ANALYZE` 实测，用于对比优化器估算与真实执行算子的行扫描代价 [[2]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/analyze-and-explain-statements/explain-analyze)：
 
 ```text
 $ mysql -e "EXPLAIN ANALYZE SELECT id,status,amount FROM orders WHERE user_id=8821441 ORDER BY created_at DESC LIMIT 20\G"
@@ -63,7 +63,7 @@ Seconds_Behind_Source: 0
 
 - **干扰假线索一（RH-1）：主从复制延迟导致读流量自动回源打爆主库**。在线交易系统通常采用「主库写 + 从库读 + 中间件按复制延迟熔断回源」架构。一旦主库 CPU 突然从 25% 跳到 89%，研发与 DBA 的第一反应往往是怀疑某个批处理把从库同步拖慢，导致数据库代理把原本落在 4 台从库上的订单查询全部切回主库。这条线索在表象上极其吻合「零发版突然变慢」，却经不起快照 [3] 的一秒检验：所有只读从库 `Seconds_Behind_Source` 均为 0，主库总 QPS 较常态仅变化 1.8%。主库 CPU 飙升的根源在于单条查询的 CPU 消耗暴涨了数十倍，而非请求数量变多。
 - **干扰假线索二（RH-2）：近期表结构变更或隐藏发版引入缺失索引的慢 SQL**。当监控报警直指订单列表分页接口、且慢查询日志瞬间被 `SELECT id,status,amount FROM orders WHERE user_id=... ORDER BY created_at DESC LIMIT 20` 刷屏时，第二波高频怀疑立刻指向「是不是昨晚有临时 DDL 误删了 `idx_user_created` 索引，或者有灰度分支悄悄改了 SQL 写法导致索引失效」。如果顺着这条思路去拉研发查 Git 提交记录、翻 DBA 工单平台，至少会空耗 5 至 10 分钟。事实上，发布系统和 DDL 审计在过去 24 小时完全空白，`orders` 表上的 `idx_user_created` 联合索引也完好无损；真正发生变化的是优化器对同一条老 SQL 临时「变心」，弃用了原本的联合索引。
-- **干扰假线索三（RH-3）：`SHOW PROCESSLIST` 漏看 `Sleep` 会话引发的「无慢查询源头」错觉**。这是本次事故中最阴险的观测盲区。许多值班工程师排查 MySQL 抖动时习惯执行 `SHOW FULL PROCESSLIST` 并顺手过滤掉 `Command = 'Sleep'` 的连接，只盯着 `State = 'Sending data'` 或 `Time > 1` 的活跃 SQL。用这种过滤方式看故障现场，屏幕上全是受害者（几十条正在执行订单分页查询的业务线程），却根本看不到罪魁祸首 `bi_readonly`（线程号 `481920`）：因为该 BI 会话早在 90 分钟前就执行完了自己的 `SELECT`，此时在 `PROCESSLIST` 里安安静静地显示着 `Command = Sleep`、`Info = NULL`。如果不联合查询 `information_schema.INNODB_TRX` 或 `SHOW ENGINE INNODB STATUS`，仅凭 `PROCESSLIST` 几乎不可能把一条处于休眠态的普通连接与主库 89% 的 CPU 联系起来 [[4]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0i_s.cc)。
+- **干扰假线索三（RH-3）：`SHOW PROCESSLIST` 漏看 `Sleep` 会话引发的「无慢查询源头」错觉**。这是本次事故中最阴险的观测盲区。许多值班工程师排查 MySQL 抖动时习惯执行 `SHOW FULL PROCESSLIST` 并顺手过滤掉 `Command = 'Sleep'` 的连接，只盯着 `State = 'Sending data'` 或 `Time > 1` 的活跃 SQL。用这种过滤方式看故障现场，屏幕上全是受害者（几十条正在执行订单分页查询的业务线程），却根本看不到罪魁祸首 `bi_readonly`（线程号 `481920`）：因为该 BI 会话早在 90 分钟前就执行完了自己的 `SELECT`，此时在 `PROCESSLIST` 里安安静静地显示着 `Command = Sleep`、`Info = NULL`。如果不联合查询 `information_schema.INNODB_TRX` 或 `SHOW ENGINE INNODB STATUS`，仅凭 `PROCESSLIST` 几乎不可能把一条处于休眠态的普通连接与主库 89% 的 CPU 联系起来 [[6]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0i_s.cc)。
 
 ## 1 分钟止血与现场保全
 
@@ -130,8 +130,8 @@ $MYSQL_CMD -e "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_running','Inn
 在 30 秒保全脚本落盘并确认 `thread_id = 481920` 属于 `trx_rows_modified = 0` 的纯只读空闲事务后，按以下三步在 1 分钟内完成止血：
 
 1. **精准终止长事务会话释放 ReadView**：在主库执行 `KILL 481920;`。这一步立刻撤销 `trx 978412009` 持有的最老 `ReadView`，唤醒阻塞了 90 分钟的 InnoDB Purge 协调线程与工作线程开始全速回收 420 万条 Undo 版本。注意区分 `KILL QUERY <id>` 与 `KILL <id>`：由于该会话已处于 `Sleep` 状态，当前没有正在运行的语句，`KILL QUERY` 不会关闭事务，必须使用 `KILL 481920` 断开连接以触发事务隐式回滚并销毁 `ReadView`。
-2. **加速纠偏已漂移的统计信息与执行计划**：释放 `ReadView` 后，Purge 清理 420 万条历史版本通常需要数分钟（按每秒回收数千至上万版本计，在 `fig-05.svg` 波形中约需 10–15 分钟彻底回落至基线）。在此过渡窗口内，`mysql.innodb_index_stats` 里记录的失真采样值未必立刻刷新，部分新进查询仍可能继续误选 `idx_created_at`。此时先观察 30 秒 `History list length` 确认已开始明显下降，随即在业务低峰缝隙对 `orders` 表执行 `ANALYZE TABLE orders;`（仅重新采样索引页，毫秒至秒级完成，仅持短暂元数据读操作兼容锁，不阻塞 DML）[[13]](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/statistics-for-optimizing-queries/innodb-persistent-statistics)。
-3. **极端兜底：语句级 Hint 或会话级开关即时止血**：如果 Purge 尚未清空大部分 delete-mark 记录导致 `ANALYZE TABLE` 一次采样后计划仍不稳定，可通过数据库代理的 SQL 改写规则或应用灰度配置，临时向该核心查询注入优化器提示，例如 `SELECT /*+ SET_VAR(optimizer_switch='prefer_ordering_index=off') */ id,status,amount FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 20` 或 `FORCE INDEX (idx_user_created)`，无需等待 Purge 彻底归零即可在秒级把单条查询延迟从 268 ms 拉回 10 ms 以内 [[5]](https://github.com/mysql/mysql-server/blob/8.0/sql/sql_optimizer.cc)。但必须记入整改单：任何硬编码 `FORCE INDEX` 都是临时急救绷带，待统计稳定与全局参数治理到位后必须摘除，避免日后索引结构演进时埋雷。
+2. **加速纠偏已漂移的统计信息与执行计划**：释放 `ReadView` 后，Purge 清理 420 万条历史版本通常需要数分钟（按每秒回收数千至上万版本计，在 `fig-05.svg` 波形中约需 10–15 分钟彻底回落至基线）。在此过渡窗口内，`mysql.innodb_index_stats` 里记录的失真采样值未必立刻刷新，部分新进查询仍可能继续误选 `idx_created_at`。此时先观察 30 秒 `History list length` 确认已开始明显下降，随即在业务低峰缝隙对 `orders` 表执行 `ANALYZE TABLE orders;`（仅重新采样索引页，毫秒至秒级完成，仅持短暂元数据读操作兼容锁，不阻塞 DML）[[7]](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/statistics-for-optimizing-queries/innodb-persistent-statistics)。
+3. **极端兜底：语句级 Hint 或会话级开关即时止血**：如果 Purge 尚未清空大部分 delete-mark 记录导致 `ANALYZE TABLE` 一次采样后计划仍不稳定，可通过数据库代理的 SQL 改写规则或应用灰度配置，临时向该核心查询注入优化器提示，例如 `SELECT /*+ SET_VAR(optimizer_switch='prefer_ordering_index=off') */ id,status,amount FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 20` 或 `FORCE INDEX (idx_user_created)`，无需等待 Purge 彻底归零即可在秒级把单条查询延迟从 268 ms 拉回 10 ms 以内 [[8]](https://github.com/mysql/mysql-server/blob/8.0/sql/sql_optimizer.cc)。但必须记入整改单：任何硬编码 `FORCE INDEX` 都是临时急救绷带，待统计稳定与全局参数治理到位后必须摘除，避免日后索引结构演进时埋雷。
 
 ## 假线索证伪与假设树排除
 
@@ -230,30 +230,30 @@ MySQL thread id 481920, query id 99214011 10.24.8.19 bi_readonly
 
 #### 第一层：REPEATABLE READ 下的 ReadView 存活语义与「幽灵事务」
 
-MySQL InnoDB 的默认事务隔离级别是 `REPEATABLE READ`（可重复读）[[14]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction)。当来自 `10.24.8.19` 的 BI 分析脚本（使用 `autocommit=0` 或显式 `BEGIN`）连上主库并执行第一条一致性读 `SELECT * FROM orders WHERE created_at >= ...` 时，InnoDB 会在 `read0read.cc` 中为其分配一个一致性读视图 `ReadView`，固化当前活跃读写事务数组 `m_ids`、最小活跃事务号 `m_up_limit_id`（低水位）以及下一个待分配事务号 `m_low_limit_id`（高水位）[[1]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/read/read0read.cc)。
+MySQL InnoDB 的默认事务隔离级别是 `REPEATABLE READ`（可重复读）[[9]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction)。当来自 `10.24.8.19` 的 BI 分析脚本（使用 `autocommit=0` 或显式 `BEGIN`）连上主库并执行第一条一致性读 `SELECT * FROM orders WHERE created_at >= ...` 时，InnoDB 会在 `read0read.cc` 中为其分配一个一致性读视图 `ReadView`，固化当前活跃读写事务数组 `m_ids`、最小活跃事务号 `m_up_limit_id`（低水位）以及下一个待分配事务号 `m_low_limit_id`（高水位）[[3]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/read/read0read.cc)。
 
 关键陷阱在于生命周期：在 `REPEATABLE READ` 下，这个 `ReadView` 一旦创建，就会一直伴随整个事务，直到客户端显式发出 `COMMIT`、`ROLLBACK` 或断开 TCP 连接。哪怕 BI 报表工具在拿到首条 `SELECT` 结果后，把连接原样归还给本地连接池、或者分析师把终端窗口挂在那里去开了一小时会，MySQL 服务端也必须恪守可重复读承诺，把 `trx 978412009` 的 `ReadView` 死死保留在全局活跃视图链表 `trx_sys->mvcc` 的最前端。此时 `SHOW PROCESSLIST` 显示 `Command = Sleep`，看起来无害，但在 InnoDB 内部它却是一块钉在时间轴最左端的巨石。
 
 #### 第二层：Purge 协调线程停摆与 420 万 Undo 链表堆积
 
-InnoDB 实现 MVCC（多版本并发控制）依赖回滚段（Rollback Segments）里的 Undo Log [[10]](https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-undo-log)。每当在线业务执行 `UPDATE` 或 `DELETE` 时，旧版本行记录并不会立刻物理消失，而是写入 Undo 页并通过行记录隐藏列 `DB_ROLL_PTR` 串成一条回溯版本链；事务提交后，对应的 Undo Log 页节点会挂入回滚段的 History List，等待后台 Purge 线程（`trx0purge.cc`）异步回收 [[2]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0purge.cc) [[6]](https://blog.jcole.us/2014/04/16/the-basics-of-the-innodb-undo-logging-and-history-system/)。
+InnoDB 实现 MVCC（多版本并发控制）依赖回滚段（Rollback Segments）里的 Undo Log [[10]](https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-undo-log)。每当在线业务执行 `UPDATE` 或 `DELETE` 时，旧版本行记录并不会立刻物理消失，而是写入 Undo 页并通过行记录隐藏列 `DB_ROLL_PTR` 串成一条回溯版本链；事务提交后，对应的 Undo Log 页节点会挂入回滚段的 History List，等待后台 Purge 线程（`trx0purge.cc`）异步回收 [[4]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0purge.cc) [[5]](https://blog.jcole.us/2014/04/16/the-basics-of-the-innodb-undo-logging-and-history-system/)。
 
 Purge 线程推进回收的硬性安全约束只有一条：凡是事务号大于等于当前系统最老 `ReadView` 低水位（`m_up_limit_id`）的 Undo 记录，随时可能被那个老事务用来还原历史快照，一律严禁回收。当 `trx 978412009` 把全局最老 `ReadView` 死死钉在 90 分钟前的时间点后，在线主库随后 5400 秒内以 1850 write TPS 产生的所有 `UPDATE` / `DELETE` 旧版本全部被迫滞留在 History List 里。Purge 线程并非卡死，而是每次唤醒检查完水位边界发现「一页都不能删」便无奈休眠，眼睁睁看着 `History list length` 线性飙升至 4,204,752。
 
 #### 第三层：二级索引 Delete-Mark 堆积与持久化统计采样漂移
 
-很多人误以为 History List 暴涨只会撑爆 Undo 表空间磁盘，却忽略了它对 B+Tree 二级索引与统计信息的致命污染 [[7]](https://blog.jcole.us/2013/01/10/btree-index-structures-in-innodb/)。在 InnoDB 中，对带二级索引的表执行 `DELETE` 或更新二级索引列（例如订单状态流转或归档清理）时，事务提交阶段只会把二级索引叶子页上的旧记录打上 `DELETE_BIT` 标记（delete-mark），绝不就地物理抹除——因为可能还有老 `ReadView` 需要看到这条旧索引项。物理清除二级索引上的 delete-mark 记录，正是 Purge 线程的本职工作。
+很多人误以为 History List 暴涨只会撑爆 Undo 表空间磁盘，却忽略了它对 B+Tree 二级索引与统计信息的致命污染 [[11]](https://blog.jcole.us/2013/01/10/btree-index-structures-in-innodb/)。在 InnoDB 中，对带二级索引的表执行 `DELETE` 或更新二级索引列（例如订单状态流转或归档清理）时，事务提交阶段只会把二级索引叶子页上的旧记录打上 `DELETE_BIT` 标记（delete-mark），绝不就地物理抹除——因为可能还有老 `ReadView` 需要看到这条旧索引项。物理清除二级索引上的 delete-mark 记录，正是 Purge 线程的本职工作。
 
 Purge 停摆 55 分钟后，两个连锁副作用同时发生：
 
 1. **叶子页膨胀与回表验证放大**：`orders` 表的二级索引叶子页中积压了大量已被逻辑删除却未物理清理的 delete-mark 记录，导致单页有效记录密度下降、B+Tree 扫描覆盖页数增加；更麻烦的是，二级索引记录本身不存储 `DB_TRX_ID`，只在叶子页头记录 `PAGE_MAX_TRX_ID`。只要页面被新事务修改过（`PAGE_MAX_TRX_ID` 高于查询视图水位）或命中 delete-mark 记录，即便索引字段本可覆盖，InnoDB 也必须回查聚簇索引并沿 Undo 链校验可见性。
-2. **随机采样统计漂移**：InnoDB 持久化统计（`dict0stats.cc`）在表数据变动超过 10% 时会自动触发后台重算（`innodb_stats_auto_recalc=ON`），默认只随机下潜采样 `innodb_stats_persistent_sample_pages = 20` 个叶子页来推算全表行数与索引基数 `n_diff_pfx` [[3]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/dict/dict0stats.cc) [[13]](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/statistics-for-optimizing-queries/innodb-persistent-statistics)。当大量叶子页被未回收的 delete-mark 记录塞满时，随机抽中的 20 个页极易出现估算偏差：一方面可能高估 `idx_user_created` 匹配某个 `user_id` 的预期行数与回表随机 I/O 成本（`records_in_range` 扫描到大量尚未 Purge 的幽灵记录），另一方面在全局行数与选择率估算上把天平推向了临界点。
+2. **随机采样统计漂移**：InnoDB 持久化统计（`dict0stats.cc`）在表数据变动超过 10% 时会自动触发后台重算（`innodb_stats_auto_recalc=ON`），默认只随机下潜采样 `innodb_stats_persistent_sample_pages = 20` 个叶子页来推算全表行数与索引基数 `n_diff_pfx` [[12]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/dict/dict0stats.cc) [[7]](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/statistics-for-optimizing-queries/innodb-persistent-statistics)。当大量叶子页被未回收的 delete-mark 记录塞满时，随机抽中的 20 个页极易出现估算偏差：一方面可能高估 `idx_user_created` 匹配某个 `user_id` 的预期行数与回表随机 I/O 成本（`records_in_range` 扫描到大量尚未 Purge 的幽灵记录），另一方面在全局行数与选择率估算上把天平推向了临界点。
 
 ![Purge 阻塞如何撑爆 Undo 链表并污染二级索引统计页](assets/10-mysql-undo-history-plan-flip/fig-04.svg)
 
 #### 第四层：`ORDER BY created_at DESC LIMIT 20` 的 MySQL 优化器经典陷阱
 
-统计采样漂移只是扣动扳机的手指，真正把延迟从 6.4 ms 炸到 268 ms 的炸药包，是 MySQL 优化器在 `sql/sql_optimizer.cc` 中处理 `WHERE col_a = const ORDER BY col_b DESC LIMIT N` 时的经典启发式规则（`test_if_skip_sort_order` 与默认开启的 `prefer_ordering_index=on`）[[5]](https://github.com/mysql/mysql-server/blob/8.0/sql/sql_optimizer.cc) [[8]](https://use-the-index-luke.com/sql/sorting-grouping/indexed-order-by) [[9]](https://use-the-index-luke.com/sql/partial-results/top-n-queries)。
+统计采样漂移只是扣动扳机的手指，真正把延迟从 6.4 ms 炸到 268 ms 的炸药包，是 MySQL 优化器在 `sql/sql_optimizer.cc` 中处理 `WHERE col_a = const ORDER BY col_b DESC LIMIT N` 时的经典启发式规则（`test_if_skip_sort_order` 与默认开启的 `prefer_ordering_index=on`）[[8]](https://github.com/mysql/mysql-server/blob/8.0/sql/sql_optimizer.cc) [[13]](https://use-the-index-luke.com/sql/sorting-grouping/indexed-order-by) [[14]](https://use-the-index-luke.com/sql/partial-results/top-n-queries)。
 
 优化器在比较 `idx_user_created` 与 `idx_created_at` 两个方案时，对 `idx_created_at` 存在一个极度乐观的**均匀独立分布假设**：假设 `user_id = 8821441` 的订单均匀散落在全表的时间轴上，只要沿着 `idx_created_at` 从最新时间倒着扫，不需要遍历全表，很快就能凑齐 `LIMIT 20` 行并提前终止。当 `t = 55 min` 统计重算把 `idx_user_created` 的估算扫描行数/回表成本抬高、或者把某个高频基数估算得偏宽时，优化器算出的 `idx_created_at` 预期代价恰好略低于 `idx_user_created`，于是瞬间翻车切换执行计划。
 
@@ -381,8 +381,8 @@ ORDER BY age_s DESC LIMIT 10;
 从单次事故止血走向系统级免疫，必须在架构隔离、事务语义、优化器开关与可观测性四条战线上同步落子，同时清楚每项改造的边界代价：
 
 1. **BI 与只读分析流量彻底物理隔离，叠加空闲事务自动查杀**。严禁任何 BI 工具、报表导出脚本或临时 Ad-hoc 账号直连 OLTP 核心主库——哪怕它只拥有 `SELECT` 权限。只读权限只能阻止它改数据，却挡不住它持着 `ReadView` 锁死主库 Purge。应当将全部 `bi_readonly` 类账号强制路由至独立配置的只读分析从库（或数仓 CDC 同步链路），并在分析账号侧叠设会话级 `max_execution_time`（例如 30,000 ms）；同时在主库侧部署空闲长事务查杀机制：使用 Percona Server 的团队可直接开启原生 `innodb_kill_idle_transaction`（如设为 60 秒）[[15]](https://docs.percona.com/percona-server/8.0/kill-idle-trx.html)，社区版 MySQL 8.0 团队则可部署 `pt-kill` 守护进程或定时巡检脚本，对 `Command = 'Sleep'` 且在 `INNODB_TRX` 中存活超过 60 秒、`trx_rows_modified = 0` 的只读空闲事务自动执行终止并上报审计日志 [[16]](https://docs.percona.com/percona-toolkit/pt-kill.html)。
-2. **在线 OLTP 集群将默认隔离级别由 `REPEATABLE READ` 降级为 `READ COMMITTED`**。在 `READ COMMITTED` 下，InnoDB 不再在事务开启时绑定一个持续整段事务生命周期的 `ReadView`，而是退化为**每条语句执行前新建、语句结束即释放** [[1]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/read/read0read.cc) [[14]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction)。这意味着哪怕业务代码或 BI 客户端忘记提交事务而进入 `Sleep`，只要当前没有正在跑的慢查询，它就不再持有任何活跃 `ReadView`，绝不会卡死 Purge，也不可能把 History List 撑爆到百万级。改造前提与权衡同样明确：切换前必须确认主从复制已统一使用 `binlog_format = ROW`（避免 `STATEMENT` 模式下的主从数据不一致），并排查极少数强依赖可重复读快照或间隙锁防幻读的特殊对账事务（可对这些个别事务在会话级显式声明 `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`）。
-3. **关闭 `prefer_ordering_index` 优化器陷阱并提高持久化统计采样页数**。MySQL 8.0.21 专门引入了 `optimizer_switch='prefer_ordering_index=off'` 开关，用于抑制优化器在遇到 `ORDER BY ... LIMIT` 时基于均匀分布错觉盲目倒戈排序索引的冲动 [[5]](https://github.com/mysql/mysql-server/blob/8.0/sql/sql_optimizer.cc)。针对核心交易表，推荐在实例级或核心连接池会话初始化参数中关闭该开关（升级前需在影子流量或回放压测中对比 Top 100 SQL 执行计划，防止个别确需借助时间索引全表最近取数的管理后台查询退化为 `filesort`）。同时，将 `innodb_stats_persistent_sample_pages` 从偏小的默认值 20 上调至 100–200（对于千万级核心表可在表级通过 `ALTER TABLE orders STATS_SAMPLE_PAGES = 128;` 精准生效），显著降低单次随机采样撞上局部 delete-mark 脏页引发统计剧烈跳变的概率 [[3]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/dict/dict0stats.cc) [[13]](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/statistics-for-optimizing-queries/innodb-persistent-statistics)。
+2. **在线 OLTP 集群将默认隔离级别由 `REPEATABLE READ` 降级为 `READ COMMITTED`**。在 `READ COMMITTED` 下，InnoDB 不再在事务开启时绑定一个持续整段事务生命周期的 `ReadView`，而是退化为**每条语句执行前新建、语句结束即释放** [[3]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/read/read0read.cc) [[9]](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction)。这意味着哪怕业务代码或 BI 客户端忘记提交事务而进入 `Sleep`，只要当前没有正在跑的慢查询，它就不再持有任何活跃 `ReadView`，绝不会卡死 Purge，也不可能把 History List 撑爆到百万级。改造前提与权衡同样明确：切换前必须确认主从复制已统一使用 `binlog_format = ROW`（避免 `STATEMENT` 模式下的主从数据不一致），并排查极少数强依赖可重复读快照或间隙锁防幻读的特殊对账事务（可对这些个别事务在会话级显式声明 `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`）。
+3. **关闭 `prefer_ordering_index` 优化器陷阱并提高持久化统计采样页数**。MySQL 8.0.21 专门引入了 `optimizer_switch='prefer_ordering_index=off'` 开关，用于抑制优化器在遇到 `ORDER BY ... LIMIT` 时基于均匀分布错觉盲目倒戈排序索引的冲动 [[8]](https://github.com/mysql/mysql-server/blob/8.0/sql/sql_optimizer.cc)。针对核心交易表，推荐在实例级或核心连接池会话初始化参数中关闭该开关（升级前需在影子流量或回放压测中对比 Top 100 SQL 执行计划，防止个别确需借助时间索引全表最近取数的管理后台查询退化为 `filesort`）。同时，将 `innodb_stats_persistent_sample_pages` 从偏小的默认值 20 上调至 100–200（对于千万级核心表可在表级通过 `ALTER TABLE orders STATS_SAMPLE_PAGES = 128;` 精准生效），显著降低单次随机采样撞上局部 delete-mark 脏页引发统计剧烈跳变的概率 [[12]](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/dict/dict0stats.cc) [[7]](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/statistics-for-optimizing-queries/innodb-persistent-statistics)。
 4. **把监控哨兵前移至「蓄水期」：History List 与扫描放大比双前置告警**。回顾 `fig-05.svg` 的写实波形，在执行计划翻车（`t = 55 min`）之前，History List 整整线性爬升了 55 分钟。把告警门槛架在蓄水期早期，就能在用户毫无感知的白天就把隐患消灭掉：
 
 ```sql
@@ -419,37 +419,37 @@ mysql_info_schema_innodb_trx_max_age_seconds > 60
 
 ## 参考文献
 
-[1] MySQL 8.0 Server Source Code. `storage/innobase/read/read0read.cc` — InnoDB MVCC `ReadView` construction, visibility rules, and `m_up_limit_id` watermark semantics. (https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/read/read0read.cc)
+[1] MariaDB Server Documentation. `SHOW ENGINE INNODB STATUS` (TRANSACTIONS section, `Trx id counter`, and `History list length`). [https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-engine-innodb-status](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-engine-innodb-status)
 
-[2] MySQL 8.0 Server Source Code. `storage/innobase/trx/trx0purge.cc` — InnoDB Purge coordinator, History List traversal, and oldest active `ReadView` gating. (https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0purge.cc)
+[2] MariaDB Server Documentation. `EXPLAIN ANALYZE` (actual execution timing, rows examined, and iterator loops). [https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/analyze-and-explain-statements/explain-analyze](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/analyze-and-explain-statements/explain-analyze)
 
-[3] MySQL 8.0 Server Source Code. `storage/innobase/dict/dict0stats.cc` — InnoDB persistent index statistics random page diving and automatic recalculation. (https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/dict/dict0stats.cc)
+[3] MySQL 8.0 Server Source Code. `storage/innobase/read/read0read.cc` — InnoDB MVCC `ReadView` construction, visibility rules, and `m_up_limit_id` watermark semantics. [https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/read/read0read.cc](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/read/read0read.cc)
 
-[4] MySQL 8.0 Server Source Code. `storage/innobase/trx/trx0i_s.cc` — `information_schema.INNODB_TRX` transaction state, start time, and modified-row counters. (https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0i_s.cc)
+[4] MySQL 8.0 Server Source Code. `storage/innobase/trx/trx0purge.cc` — InnoDB Purge coordinator, History List traversal, and oldest active `ReadView` gating. [https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0purge.cc](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0purge.cc)
 
-[5] MySQL 8.0 Server Source Code. `sql/sql_optimizer.cc` — `test_if_skip_sort_order`, `prefer_ordering_index` switch (MySQL 8.0.21+), and `ORDER BY ... LIMIT` index cost comparison. (https://github.com/mysql/mysql-server/blob/8.0/sql/sql_optimizer.cc)
+[5] Jeremy Cole. The basics of the InnoDB undo logging and history system. [https://blog.jcole.us/2014/04/16/the-basics-of-the-innodb-undo-logging-and-history-system/](https://blog.jcole.us/2014/04/16/the-basics-of-the-innodb-undo-logging-and-history-system/)
 
-[6] Jeremy Cole. The basics of the InnoDB undo logging and history system. (https://blog.jcole.us/2014/04/16/the-basics-of-the-innodb-undo-logging-and-history-system/)
+[6] MySQL 8.0 Server Source Code. `storage/innobase/trx/trx0i_s.cc` — `information_schema.INNODB_TRX` transaction state, start time, and modified-row counters. [https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0i_s.cc](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/trx/trx0i_s.cc)
 
-[7] Jeremy Cole. B+Tree index structures in InnoDB (clustered vs secondary index pages and delete-marking). (https://blog.jcole.us/2013/01/10/btree-index-structures-in-innodb/)
+[7] MariaDB Server Documentation. InnoDB Persistent Statistics (`innodb_stats_persistent_sample_pages` and `ANALYZE TABLE`). [https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/statistics-for-optimizing-queries/innodb-persistent-statistics](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/statistics-for-optimizing-queries/innodb-persistent-statistics)
 
-[8] Markus Winand (Use The Index, Luke). Indexing `ORDER BY` — how indexes satisfy ordering and reverse scan mechanics. (https://use-the-index-luke.com/sql/sorting-grouping/indexed-order-by)
+[8] MySQL 8.0 Server Source Code. `sql/sql_optimizer.cc` — `test_if_skip_sort_order`, `prefer_ordering_index` switch (MySQL 8.0.21+), and `ORDER BY ... LIMIT` index cost comparison. [https://github.com/mysql/mysql-server/blob/8.0/sql/sql_optimizer.cc](https://github.com/mysql/mysql-server/blob/8.0/sql/sql_optimizer.cc)
 
-[9] Markus Winand (Use The Index, Luke). Querying Top-N Rows (`ORDER BY ... LIMIT` selectivity and distribution assumptions). (https://use-the-index-luke.com/sql/partial-results/top-n-queries)
+[9] MariaDB Server Documentation. `SET TRANSACTION` Isolation Levels (`REPEATABLE READ` vs `READ COMMITTED`). [https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction)
 
-[10] MariaDB Server Documentation. InnoDB Undo Log (rollback segments, MVCC version chains, and purge lifecycle). (https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-undo-log)
+[10] MariaDB Server Documentation. InnoDB Undo Log (rollback segments, MVCC version chains, and purge lifecycle). [https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-undo-log](https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-undo-log)
 
-[11] MariaDB Server Documentation. `SHOW ENGINE INNODB STATUS` (TRANSACTIONS section, `Trx id counter`, and `History list length`). (https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-engine-innodb-status)
+[11] Jeremy Cole. B+Tree index structures in InnoDB (clustered vs secondary index pages and delete-marking). [https://blog.jcole.us/2013/01/10/btree-index-structures-in-innodb/](https://blog.jcole.us/2013/01/10/btree-index-structures-in-innodb/)
 
-[12] MariaDB Server Documentation. `EXPLAIN ANALYZE` (actual execution timing, rows examined, and iterator loops). (https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/analyze-and-explain-statements/explain-analyze)
+[12] MySQL 8.0 Server Source Code. `storage/innobase/dict/dict0stats.cc` — InnoDB persistent index statistics random page diving and automatic recalculation. [https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/dict/dict0stats.cc](https://github.com/mysql/mysql-server/blob/8.0/storage/innobase/dict/dict0stats.cc)
 
-[13] MariaDB Server Documentation. InnoDB Persistent Statistics (`innodb_stats_persistent_sample_pages` and `ANALYZE TABLE`). (https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/statistics-for-optimizing-queries/innodb-persistent-statistics)
+[13] Markus Winand (Use The Index, Luke). Indexing `ORDER BY` — how indexes satisfy ordering and reverse scan mechanics. [https://use-the-index-luke.com/sql/sorting-grouping/indexed-order-by](https://use-the-index-luke.com/sql/sorting-grouping/indexed-order-by)
 
-[14] MariaDB Server Documentation. `SET TRANSACTION` Isolation Levels (`REPEATABLE READ` vs `READ COMMITTED`). (https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction)
+[14] Markus Winand (Use The Index, Luke). Querying Top-N Rows (`ORDER BY ... LIMIT` selectivity and distribution assumptions). [https://use-the-index-luke.com/sql/partial-results/top-n-queries](https://use-the-index-luke.com/sql/partial-results/top-n-queries)
 
-[15] Percona Server for MySQL 8.0 Documentation. Kill Idle Transactions (`innodb_kill_idle_transaction` protection against idle-in-tx). (https://docs.percona.com/percona-server/8.0/kill-idle-trx.html)
+[15] Percona Server for MySQL 8.0 Documentation. Kill Idle Transactions (`innodb_kill_idle_transaction` protection against idle-in-tx). [https://docs.percona.com/percona-server/8.0/kill-idle-trx.html](https://docs.percona.com/percona-server/8.0/kill-idle-trx.html)
 
-[16] Percona Toolkit Documentation. `pt-kill` — automated query and idle transaction killer for MySQL production operations. (https://docs.percona.com/percona-toolkit/pt-kill.html)
+[16] Percona Toolkit Documentation. `pt-kill` — automated query and idle transaction killer for MySQL production operations. [https://docs.percona.com/percona-toolkit/pt-kill.html](https://docs.percona.com/percona-toolkit/pt-kill.html)
 
 ---
 

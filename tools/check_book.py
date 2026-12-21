@@ -48,7 +48,8 @@ LIMITS = dict(DEFAULTS)
 HEADING = re.compile(r"^$")
 
 CITE = re.compile(r"\[\[(\d+)\]\]\((\S+?)\)")
-REF_LINE = re.compile(r"^\[(\d+)\]\s+.*\((https?://[^)\s]+)\)\s*$")
+REF_LINE = re.compile(r"^\[(\d+)\]\s+.*\[(https?://[^\]\s]+)\]\(\2\)\s*$")
+REF_START = re.compile(r"^\[(\d+)\]\s+")
 FIG = re.compile(r"!\[([^\]]*)\]\((assets/[^)\s]+)\)")
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s#]+\.md)(?:#[^)]*)?\)")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -242,16 +243,33 @@ def check_article(path, strict_links=True):
     if not refs_text:
         errors.append("missing ## 参考文献 section")
     refs = {}
+    prev_was_ref = False
     for line in refs_text.splitlines():
-        r = REF_LINE.match(line.strip())
+        s = line.strip()
+        if s == "---" or s.startswith("## "):
+            break
+        r = REF_LINE.match(s)
         if r:
             n = int(r.group(1))
+            if prev_was_ref:
+                errors.append(
+                    f"reference [{n}] lacks blank line after previous reference"
+                )
             if n in refs:
                 errors.append(f"reference [{n}] listed twice")
             refs[n] = r.group(2)
+            prev_was_ref = True
+        elif m_ref := REF_START.match(s):
+            errors.append(f"reference [{m_ref.group(1)}] must end with [url](url)")
+            prev_was_ref = True
+        else:
+            prev_was_ref = False
     cited = {}
+    cited_order = []
     for c in CITE.finditer(strip_code(body)):
         n, url = int(c.group(1)), c.group(2)
+        if n not in cited:
+            cited_order.append(n)
         cited.setdefault(n, set()).add(url)
     if refs and sorted(refs) != list(range(1, len(refs) + 1)):
         errors.append(f"reference numbers are not 1..{len(refs)}")
@@ -264,6 +282,12 @@ def check_article(path, strict_links=True):
             )
     for n in sorted(set(refs) - set(cited)):
         errors.append(f"reference [{n}] is never cited")
+    if (
+        refs
+        and set(cited_order) == set(refs)
+        and cited_order != list(range(1, len(refs) + 1))
+    ):
+        errors.append("citations must be numbered in order of first appearance")
     if len(refs) < LIMITS["min_refs"]:
         errors.append(f"{len(refs)} references, need at least {LIMITS['min_refs']}")
 

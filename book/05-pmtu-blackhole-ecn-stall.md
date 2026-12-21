@@ -20,7 +20,7 @@ python3 tools/forensics.py pmtu_blackhole --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照采自调用端节点 10.32.1.9 向跨区对端 gRPC 服务 10.64.2.15 发起的两条连续 DF 位定长 ICMP 探测命令，用于在不依赖应用协议的前提下直测 IP 层路径有效载荷上限 [[12]](https://man7.org/linux/man-pages/man8/ping.8.html)：
+第一组快照采自调用端节点 10.32.1.9 向跨区对端 gRPC 服务 10.64.2.15 发起的两条连续 DF 位定长 ICMP 探测命令，用于在不依赖应用协议的前提下直测 IP 层路径有效载荷上限 [[1]](https://man7.org/linux/man-pages/man8/ping.8.html)：
 
 ```text
 $ ping -M do -s 1392 -c 2 10.64.2.15 && ping -M do -s 1420 -c 2 10.64.2.15
@@ -31,7 +31,7 @@ $ ping -M do -s 1392 -c 2 10.64.2.15 && ping -M do -s 1420 -c 2 10.64.2.15
 
 这三行输出呈现了网络排障中极具辨识度的「刀切式阶梯现象」。`ping` 命令里的 `-M do` 强制内核给 IPv4 报头置上 `DF=1`（严禁本机或沿途任何路由器分片），`-s 1392` 指定 ICMP 数据载荷为 1392 字节，加上 8 字节 ICMP 报头构成 `1400 bytes` 回显统计，再加上 20 字节标准 IPv4 报头，整帧 IP 数据包长度恰好为 1420 字节。该报文往返通畅无阻，跳数余量 `ttl=58`，单次往返时延仅 1.84 ms，证明跨区物理光缆和路由转发完全健康。紧接着把 `-s` 仅仅上调 28 字节到 1420（对应 IP 总长 1448 字节，仍低于以太网标准 1500 字节上限），两条探测包便像掉进深井一样彻底蒸发，既无回显应答，也没有收到来自中间网关的 `Frag needed and DF set` 错误提示，丢包率在 28 字节的跨度内从 0% 瞬间跳升至 100%。
 
-第二组快照采自同一客户端节点的 `ss -tin` 传输层套接字内省与内核 `tcp_mtu_probing` 参数核查，直接透视发往 `10.64.2.15:8443` 的 gRPC 长连接内部状态机 [[11]](https://man7.org/linux/man-pages/man8/ss.8.html) [[9]](https://docs.kernel.org/networking/ip-sysctl.html)：
+第二组快照采自同一客户端节点的 `ss -tin` 传输层套接字内省与内核 `tcp_mtu_probing` 参数核查，直接透视发往 `10.64.2.15:8443` 的 gRPC 长连接内部状态机 [[2]](https://man7.org/linux/man-pages/man8/ss.8.html) [[3]](https://docs.kernel.org/networking/ip-sysctl.html)：
 
 ```text
 $ ss -tin dst 10.64.2.15 | head -n 4 && sysctl net.ipv4.tcp_mtu_probing
@@ -42,7 +42,7 @@ net.ipv4.tcp_mtu_probing = 0
 
 这三行输出把客户端内核为什么卡死的物理状态暴露得一清二楚。连接处于 `ESTAB` 已建立状态，接收队列 `Recv-Q` 为 0，而发送队列 `Send-Q` 已经堆了 48,120 字节未能获得对端确认（ACK）的数据。第二行的内核 TCP 内部字段更是字字关键：估算的往返基线 `rtt:1.9/0.2`（平滑 RTT 1.9 ms，方差仅 0.2 ms，来自握手和小帧阶段），初始拥塞窗口 `cwnd:10`，但发送端估算的路径最大传输单元仍然是 `pmtu:1500`，对应的最大分段尺寸为 `mss:1448`（在开启 TCP 时间戳选项时，1448 字节数据加 12 字节时间戳选项再加 40 字节 IP/TCP 基本头恰好凑成 1500 字节 IP 包；即使不含时间戳选项，1448 加 40 也达到 1488 字节，远超 1420 字节隧道上限）。因为每个满载大段发出后都在隧道口被静默丢弃，内核已经对其连续重传了 5 次（`retrans:5/5`，斜杠前为当前未确认的重传包数，斜杠后为连接生命周期累计重传数），重传计时器经过 5 轮指数退避（$`200\text{ ms} \times 2^5`$）已经拉长到 `rto:6400` ms。最致命的补刀在第三行：`net.ipv4.tcp_mtu_probing = 0`，表明 Linux 默认关闭了 RFC 4821 报文层路径 MTU 探测（PLPMTUD），内核不会在连续超时后主动缩小 MSS 试探黑洞。
 
-第三组快照采自 `nstat -az`，拉取内核协议栈自开机以来累计收到的 ICMP Type 3 不可达聚合计数（`IcmpInDestUnreachs` 与 `IcmpMsgInType3`）与 TCP MTU 探测失败计数 [[10]](https://docs.kernel.org/networking/snmp_counter.html)：
+第三组快照采自 `nstat -az`，拉取内核协议栈自开机以来累计收到的 ICMP Type 3 不可达聚合计数（`IcmpInDestUnreachs` 与 `IcmpMsgInType3`）与 TCP MTU 探测失败计数 [[4]](https://docs.kernel.org/networking/snmp_counter.html)：
 
 ```text
 $ nstat -az TcpExtTCPMTUPFail IcmpInDestUnreachs IcmpMsgInType3
@@ -51,7 +51,7 @@ IcmpMsgInType3                  0
 TcpExtTCPMTUPFail               0
 ```
 
-在全集群大包 RPC 已经连续 18 分钟以 98.6% 的比例成批超时的情况下，`IcmpInDestUnreachs` 与 `IcmpMsgInType3` 竟然纹丝不动地停留在 0。在 IPv4 协议规范里，任何遵守 RFC 792 与 RFC 1191 的三层路由器或隧道网关，当收到 `DF=1` 且总长超出出接口 MTU 的数据报时，除了丢弃数据包之外，都必须向源地址回送一条 ICMP Type 3（Destination Unreachable）Code 4（Fragmentation Needed and Don't Fragment was Set）报文，并在报头中填上自己的下一跳 MTU（1420）[[1]](https://datatracker.ietf.org/doc/html/rfc1191) [[5]](https://datatracker.ietf.org/doc/html/rfc792)。需要注意 Linux `/proc/net/snmp` 与 `nstat` 的内核口径：SNMP 仅按 ICMP Type 聚合统计（`IcmpInDestUnreachs` / `IcmpMsgInType3` 涵盖全部 Type 3 子码，并不单设 Code 4 计数器）；这里连聚合计数都为 0，直接证明本机压根没收到任何 Type 3 报文（若生产环境因存在其他 Type 3 流量导致计数非零，则必须用 `tcpdump 'icmp[0]==3 and icmp[1]==4'` 或 `nft` 规则计数器做细粒度验证）。配合 `TcpExtTCPMTUPFail = 0`，这条快照宣告 RFC 1191 控制反馈环路已经在途中被完全切断，同时 RFC 4821 备援探测通道处于关闭状态。
+在全集群大包 RPC 已经连续 18 分钟以 98.6% 的比例成批超时的情况下，`IcmpInDestUnreachs` 与 `IcmpMsgInType3` 竟然纹丝不动地停留在 0。在 IPv4 协议规范里，任何遵守 RFC 792 与 RFC 1191 的三层路由器或隧道网关，当收到 `DF=1` 且总长超出出接口 MTU 的数据报时，除了丢弃数据包之外，都必须向源地址回送一条 ICMP Type 3（Destination Unreachable）Code 4（Fragmentation Needed and Don't Fragment was Set）报文，并在报头中填上自己的下一跳 MTU（1420）[[5]](https://datatracker.ietf.org/doc/html/rfc1191) [[6]](https://datatracker.ietf.org/doc/html/rfc792)。需要注意 Linux `/proc/net/snmp` 与 `nstat` 的内核口径：SNMP 仅按 ICMP Type 聚合统计（`IcmpInDestUnreachs` / `IcmpMsgInType3` 涵盖全部 Type 3 子码，并不单设 Code 4 计数器）；这里连聚合计数都为 0，直接证明本机压根没收到任何 Type 3 报文（若生产环境因存在其他 Type 3 流量导致计数非零，则必须用 `tcpdump 'icmp[0]==3 and icmp[1]==4'` 或 `nft` 规则计数器做细粒度验证）。配合 `TcpExtTCPMTUPFail = 0`，这条快照宣告 RFC 1191 控制反馈环路已经在途中被完全切断，同时 RFC 4821 备援探测通道处于关闭状态。
 
 ![小包全绿与大包全挂的五维取证对照：为何健康检查和 RTT 集体失明](assets/05-pmtu-blackhole-ecn-stall/fig-03.svg)
 
@@ -112,7 +112,7 @@ ping -M do -s 1420 -c 2 -W 2 "$DST" > "$OUT/ping_1420.txt" 2>&1 || true
 
 完成现场落盘后，值班工程师应立刻在 1 分钟内执行在线破冰，将大包有效分段压低到 1420 字节隧道上限以下，使业务成功率在秒级回归 100%。根据当前操作权限位于客户端宿主机还是隧道边界网关，共有三条无须重启应用的在线止血路径：
 
-1. **路径 A（客户端与服务端宿主机侧首选，兼顾存量与新建连接）：在线开启 RFC 4821 PLPMTUD**。如果业务部署在可控节点池且有 `root` 权限，最轻量的止血手段是立即打开内核主动黑洞探测 [[2]](https://datatracker.ietf.org/doc/html/rfc4821) [[9]](https://docs.kernel.org/networking/ip-sysctl.html)：
+1. **路径 A（客户端与服务端宿主机侧首选，兼顾存量与新建连接）：在线开启 RFC 4821 PLPMTUD**。如果业务部署在可控节点池且有 `root` 权限，最轻量的止血手段是立即打开内核主动黑洞探测 [[7]](https://datatracker.ietf.org/doc/html/rfc4821) [[3]](https://docs.kernel.org/networking/ip-sysctl.html)：
 
 ```bash
 # 1 = 默认关闭，仅在检测到黑洞重传时触发降载并探测；2 = 始终启用，起步直接用 tcp_base_mss
@@ -123,7 +123,7 @@ sysctl -w net.ipv4.tcp_base_mss=1024
 
 将 `net.ipv4.tcp_mtu_probing` 置为 1 后，内核在感知到连续重传未确认（黑洞特征）时会自动将受影响连接的发送 MSS 回退到 `tcp_base_mss`（Linux 默认 1024 字节，远小于 1420 字节隧道阈值），随后以探针报文逐步向上二分试探至真实的 1368 字节左右安全上限。如果客户端需要立即对所有新建连接生效而不想等待首次重传退避，应急期可短暂设为 2（全量以 `base_mss` 起步再探测上调），待防火墙放行 ICMP 后再回调至 1。
 
-2. **路径 B（隧道网关或边界防火墙侧最高效，一处生效覆盖全集群）：配置 TCP MSS Clamping（钳制至 1360 字节）**。当涉及数百台业务宿主机、逐台改 `sysctl` 耗时过长时，网络值班可以直接在跨区隧道两端的入口网关上，通过 `nftables` 或 `iptables` 在 TCP 三次握手（SYN / SYN-ACK）报文穿越时改写 TCP MSS 选项 [[14]](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html)：
+2. **路径 B（隧道网关或边界防火墙侧最高效，一处生效覆盖全集群）：配置 TCP MSS Clamping（钳制至 1360 字节）**。当涉及数百台业务宿主机、逐台改 `sysctl` 耗时过长时，网络值班可以直接在跨区隧道两端的入口网关上，通过 `nftables` 或 `iptables` 在 TCP 三次握手（SYN / SYN-ACK）报文穿越时改写 TCP MSS 选项 [[8]](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html)：
 
 ```bash
 # nftables 现代写法（推荐，直接拦截前向转发的 SYN 包把 MSS 钳制至 1360）
@@ -137,7 +137,7 @@ iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss
 
 这里取 1360 字节留有充分的工程余量：对于 IPv4（20 字节头）加 TCP 基本头（20 字节）再加常见 12 字节 TCP 时间戳选项（RFC 7323），单段总长最大为 `1360 + 20 + 20 + 12 = 1412` 字节，低于 1420 字节隧道 MTU；即便是 IPv6（40 字节头）加 20 字节 TCP 头，总长也刚好等于 `1360 + 60 = 1420` 字节，双栈皆可安全通过。需要特别提醒的操作边界是：MSS 钳制只在三次握手阶段改写协商上限，对已经建立并正卡在重传中的存量 gRPC 长连接不会立刻生效，因此网关施加 MSS 钳制后，通常需配合客户端温和滚动重建长连接（如触发 gRPC `MaxConnectionAge` 优雅换链）或同步开启 `tcp_mtu_probing=1` 救活存量连接。
 
-3. **路径 C（单节点精细应急，零副作用隔离）：针对跨区网段临时下发指定 MTU 的主机路由**。如果只影响单个跨区目标网段（例如 `10.64.2.0/24`）且暂时不便动全局 `sysctl` 或网关防火墙，可以在发送端直接给该网段路由附加 `mtu lock 1420 advmss 1360` 属性 [[13]](https://man7.org/linux/man-pages/man8/ip-route.8.html)：
+3. **路径 C（单节点精细应急，零副作用隔离）：针对跨区网段临时下发指定 MTU 的主机路由**。如果只影响单个跨区目标网段（例如 `10.64.2.0/24`）且暂时不便动全局 `sysctl` 或网关防火墙，可以在发送端直接给该网段路由附加 `mtu lock 1420 advmss 1360` 属性 [[9]](https://man7.org/linux/man-pages/man8/ip-route.8.html)：
 
 ```bash
 # 先读取当前生效的下一跳与出接口，再原样追加 mtu 与 advmss
@@ -157,7 +157,7 @@ ip route replace 10.64.2.0/24 via 10.32.1.1 dev eth0 mtu lock 1420 advmss 1360
 
 第一轮证伪直指最常被怀疑的「跨区带宽打满 / 专线抖动」。验证逻辑非常直接：如果跨区链路存在真实拥塞或光模块误码，那么所有尺寸的数据包都会经历排队时延抬升与随机丢包，且丢包率应随包长平缓线性上升（按比特误码率模型，包长翻倍时丢包率大约翻倍），绝不会在某个精确字节边界上发生从 0% 到 100% 的阶跃跳变。
 
-在故障客户端 10.32.1.9 上执行带 `-M do`（强制设置 IPv4 DF 位）的二分搜索 `ping`，只需 6 次探测即可把黑洞门槛精确锁死到单字节精度 [[12]](https://man7.org/linux/man-pages/man8/ping.8.html)：
+在故障客户端 10.32.1.9 上执行带 `-M do`（强制设置 IPv4 DF 位）的二分搜索 `ping`，只需 6 次探测即可把黑洞门槛精确锁死到单字节精度 [[1]](https://man7.org/linux/man-pages/man8/ping.8.html)：
 
 | 探测轮次 | 命令参数（`-M do -s <N>`） | IP 数据报总长（$`N + 28`$ 字节） | 实测往返时延 | 实测丢包率 | 二分收敛结论 |
 |---|---|---|---|---|---|
@@ -176,7 +176,7 @@ ip route replace 10.64.2.0/24 via 10.32.1.1 dev eth0 mtu lock 1420 advmss 1360
 
 排除了跨区专线拥塞后，第二轮证伪聚焦于应用侧最激烈的争论：究竟是请求大包没发到对端，还是请求到了但对端服务端卡死？或者反过来，是请求小包到了对端、对端返回大响应体时卡死在返程隧道？
 
-查阅前面采集的客户端快照 `[2]`，四个字段联立给出了无可辩驳的答案 [[11]](https://man7.org/linux/man-pages/man8/ss.8.html)：
+查阅前面采集的客户端快照 `[2]`，四个字段联立给出了无可辩驳的答案 [[2]](https://man7.org/linux/man-pages/man8/ss.8.html)：
 
 - `Send-Q = 48120`：发送缓冲区里有 48,120 字节的已发送但未获 ACK 数据，说明 TCP 滑动窗口已被未确认数据塞满，应用层后续写入被阻塞。
 - `mss:1448` 与 `pmtu:1500`：内核仍按 1500 字节以太网满帧切分报文，每段发出后总长落在 1488–1500 字节之间。
@@ -238,7 +238,7 @@ chain input/forward { ip protocol icmp drop; }
 
 ### 隧道封装开销的精确字节核算
 
-标准以太网 II 帧的载荷上限（MTU）为 1500 字节。跨可用区部署加密或覆盖网络隧道（Overlay Tunnel）时，原始业务 IP 数据包（内层包）会被完整装入外层 UDP/IP 封装头中，从而直接吃掉底层物理网卡的可用字节预算。不同主流隧道协议在物理 MTU 1500 字节下对应的内层安全 MTU 可通过逐字段相加严格算出 [[7]](https://datatracker.ietf.org/doc/html/rfc7348) [[8]](https://datatracker.ietf.org/doc/html/rfc8926) [[16]](https://www.wireguard.com/protocol/)：
+标准以太网 II 帧的载荷上限（MTU）为 1500 字节。跨可用区部署加密或覆盖网络隧道（Overlay Tunnel）时，原始业务 IP 数据包（内层包）会被完整装入外层 UDP/IP 封装头中，从而直接吃掉底层物理网卡的可用字节预算。不同主流隧道协议在物理 MTU 1500 字节下对应的内层安全 MTU 可通过逐字段相加严格算出 [[10]](https://datatracker.ietf.org/doc/html/rfc7348) [[11]](https://datatracker.ietf.org/doc/html/rfc8926) [[12]](https://www.wireguard.com/protocol/)：
 
 $$
 \text{MTU}_{\text{inner}} = \text{MTU}_{\text{underlay}} - \Delta_{\text{encap}}
@@ -251,7 +251,7 @@ $$
 | Geneve（IPv4 外层） | IPv4(20) + UDP(8) + Geneve 基头(8) + TLV 选项(>=0) + 内层以太(14) | >= 50 B（常见带选项 58–74 B） | <= 1450 B（带选项常落至 1426–1442 B） | <= 1374 B |
 | IPsec ESP 隧道模式（NAT-T） | IPv4(20) + UDP(8) + ESP 头(8) + IV(8/16) + 填充/尾(<=18) + ICV(16) | 70–86 B | 1414–1430 B（常见配 1420 B） | 1360–1368 B |
 
-以本次现场使用的 WireGuard 跨区隧道为例，其官方文档明确将默认接口 MTU 设定为 1420 字节：按最坏情况（外层走 IPv6，40 字节 IPv6 头 + 8 字节 UDP 头 + 16 字节 WireGuard 数据报头 + 16 字节 AEAD 认证标签 = 80 字节）预留统一安全余量，即 $`1500 - 80 = 1420`$ 字节 [[16]](https://www.wireguard.com/protocol/)。当底层采用 VXLAN 叠加 IPsec 双层封装时，总开销甚至可达到 100–130 字节，路径有效 MTU 会进一步压缩到 1370–1400 字节区间。
+以本次现场使用的 WireGuard 跨区隧道为例，其官方文档明确将默认接口 MTU 设定为 1420 字节：按最坏情况（外层走 IPv6，40 字节 IPv6 头 + 8 字节 UDP 头 + 16 字节 WireGuard 数据报头 + 16 字节 AEAD 认证标签 = 80 字节）预留统一安全余量，即 $`1500 - 80 = 1420`$ 字节 [[12]](https://www.wireguard.com/protocol/)。当底层采用 VXLAN 叠加 IPsec 双层封装时，总开销甚至可达到 100–130 字节，路径有效 MTU 会进一步压缩到 1370–1400 字节区间。
 
 回看快照 `[1]` 中的 `ping -M do -s 1392` 与 `-s 1420` 两组实测，逐字节完全严丝合缝：
 
@@ -273,11 +273,11 @@ $$
 
 ### RFC 1191 PMTUD 失效机理与 RFC 4821 PLPMTUD 破局状态机
 
-要理解为什么一个被拦截的 ICMP 报文就能锁死整条 TCP 连接，需要把两代路径 MTU 发现协议的状态机并排展开 [[1]](https://datatracker.ietf.org/doc/html/rfc1191) [[2]](https://datatracker.ietf.org/doc/html/rfc4821) [[6]](https://datatracker.ietf.org/doc/html/rfc2923)。
+要理解为什么一个被拦截的 ICMP 报文就能锁死整条 TCP 连接，需要把两代路径 MTU 发现协议的状态机并排展开 [[5]](https://datatracker.ietf.org/doc/html/rfc1191) [[7]](https://datatracker.ietf.org/doc/html/rfc4821) [[13]](https://datatracker.ietf.org/doc/html/rfc2923)。
 
 ![RFC 1191 PMTUD 与 RFC 4821 PLPMTUD 状态机：ICMP 失联如何锁死 1500B](assets/05-pmtu-blackhole-ecn-stall/fig-04.svg)
 
-传统 PMTUD（IPv4 对应 RFC 1191，IPv6 对应 RFC 8201 [[4]](https://datatracker.ietf.org/doc/html/rfc8201)）是一种纯粹的「网络驱动、带外反馈」机制：
+传统 PMTUD（IPv4 对应 RFC 1191，IPv6 对应 RFC 8201 [[14]](https://datatracker.ietf.org/doc/html/rfc8201)）是一种纯粹的「网络驱动、带外反馈」机制：
 
 1. 发送端初始化连接的 `pmtu` 为本地出接口 MTU（1500 字节），给所有发出的 IPv4 TCP 数据报置 `DF=1`（IPv6 路由器本身在协议层禁止沿途分片，天然等价于 `DF=1`）。
 2. 当数据包抵达 MTU 更小的链路跳点（1420 字节）时，该跳路由器丢弃该包，并沿源地址发回 ICMP Type 3 Code 4（IPv6 为 ICMPv6 Type 2 Packet Too Big），在报文中附带 Next-Hop MTU 1420 以及触发丢弃的原报文前若干字节（含五元组以便发送端匹配具体套接字）。
@@ -285,7 +285,7 @@ $$
 
 这套机制在「防火墙诚实放行 ICMP 差错报文」且「ECMP/NAT 负载均衡器能把 ICMP 正确路由回原发送节点」的理想网络里优雅高效。但在现代生产边界中，至少有三种常见配置会让它彻底瘫痪 [[15]](https://blog.cloudflare.com/path-mtu-discovery-in-practice/)：一是安全团队为了隐藏网络拓扑或防探测，一刀切配置 `drop icmp`（本次现场真凶）；二是在 Anycast 或四层无状态负载均衡（L4 LB）集群前，路由器回送的 ICMP 报文只包含外层 IP，被哈希到了另一台未持有该 TCP 状态的 LB 节点而被静默丢弃；三是跨云商虚拟路由器未正确复制原始五元组导致发送端序列号校验失败。
 
-正因如此，IETF 先后在 RFC 4821（针对 TCP 等面向连接传输层）与 RFC 8899（DPLPMTUD，针对 QUIC/SCTP/UDP 等数据报传输层）中定义了「不依赖 ICMP 的报文层路径 MTU 发现（PLPMTUD）」[[2]](https://datatracker.ietf.org/doc/html/rfc4821) [[3]](https://datatracker.ietf.org/doc/html/rfc8899)。在 Linux 内核 `net/ipv4/tcp_timer.c` 与 `net/ipv4/tcp_output.c` 中，PLPMTUD 由 `net.ipv4.tcp_mtu_probing` 开关控制，其三种取值语义如下 [[9]](https://docs.kernel.org/networking/ip-sysctl.html)：
+正因如此，IETF 先后在 RFC 4821（针对 TCP 等面向连接传输层）与 RFC 8899（DPLPMTUD，针对 QUIC/SCTP/UDP 等数据报传输层）中定义了「不依赖 ICMP 的报文层路径 MTU 发现（PLPMTUD）」[[7]](https://datatracker.ietf.org/doc/html/rfc4821) [[16]](https://datatracker.ietf.org/doc/html/rfc8899)。在 Linux 内核 `net/ipv4/tcp_timer.c` 与 `net/ipv4/tcp_output.c` 中，PLPMTUD 由 `net.ipv4.tcp_mtu_probing` 开关控制，其三种取值语义如下 [[3]](https://docs.kernel.org/networking/ip-sysctl.html)：
 
 - `tcp_mtu_probing=0`（Linux 长期历史默认值）：彻底关闭 PLPMTUD，完全赌博式信任网络能送回 ICMP Type 3 Code 4；一旦遇到黑洞，连接只能死扛到重传上限或应用超时。
 - `tcp_mtu_probing=1`（推荐生产稳态默认值）：默认保持常规高 MSS 起步（不影响正常链路吞吐），仅当内核检测到连续多次重传超时且满足黑洞判定条件时，才主动触发 `tcp_mtu_probing`——将当前连接 MSS 迅速降档至 `tcp_base_mss`（默认 1024 字节，低版本内核曾为 512 字节）先打通数据流，随后在发送缓冲区充足时构造大尺寸探针包向上二分收敛至真实路径 MTU，并在探测成功或失败时分别累加 `TcpExtTCPMTUPSuccess` / `TcpExtTCPMTUPFail`。
@@ -373,7 +373,7 @@ echo "target=$DST max_icmp_payload=${LO}B effective_path_mtu=$((LO + 28))B safe_
 
 把临时应急转化为集群级免疫，需要在防火墙策略、隧道网关、宿主机内核基线与合成拨测四个层面协同落位，每一项都需清楚其覆盖范围与边界：
 
-1. **边界防火墙与安全组：废弃「全封 ICMP」，实施精确白名单放行 + 限速**。安全团队拦截 ICMP 的真实诉求是防范 ICMP 洪泛和私网拓扑探测，但一刀切封禁所有 ICMP 等于亲手砸毁了 IPv4 RFC 1191 与 IPv6 RFC 8201 的协议基石 [[1]](https://datatracker.ietf.org/doc/html/rfc1191) [[4]](https://datatracker.ietf.org/doc/html/rfc8201)。正确做法是在全部边界安全组和 `nftables` 基线模板中显式放行关键差错类型，同时施加合理的速率限制防范放大攻击：
+1. **边界防火墙与安全组：废弃「全封 ICMP」，实施精确白名单放行 + 限速**。安全团队拦截 ICMP 的真实诉求是防范 ICMP 洪泛和私网拓扑探测，但一刀切封禁所有 ICMP 等于亲手砸毁了 IPv4 RFC 1191 与 IPv6 RFC 8201 的协议基石 [[5]](https://datatracker.ietf.org/doc/html/rfc1191) [[14]](https://datatracker.ietf.org/doc/html/rfc8201)。正确做法是在全部边界安全组和 `nftables` 基线模板中显式放行关键差错类型，同时施加合理的速率限制防范放大攻击：
 
 ```nft
 table inet border_policy {
@@ -392,7 +392,7 @@ table inet border_policy {
 
 对于高可用四层负载均衡集群（例如 ECMP + Anycast LVS/Maglev 架构），除放行 ICMP 外，还必须在负载均衡节点上部署 ICMP 广播转发机制（如 Cloudflare 公开实践中的 PMTUD 守护进程），把发往 VIP 的 ICMP Type 3 Code 4 / ICMPv6 Type 2 依据内嵌原包五元组精准路由回实际持有该连接的后端或边缘节点，否则无状态哈希一样会造成黑洞 [[15]](https://blog.cloudflare.com/path-mtu-discovery-in-practice/)。
 
-2. **全量宿主机内核基线：默认开启 `net.ipv4.tcp_mtu_probing=1` 作为端侧自愈保护**。现实世界中的多云互联、运营商专线和第三方中间件永远无法保证每一跳都乖乖放行 ICMP。因此在全部 Linux 宿主机与容器节点镜像的 `/etc/sysctl.d/99-network-pmtu.conf` 中统一固化 RFC 4821 主动黑洞自愈基线 [[2]](https://datatracker.ietf.org/doc/html/rfc4821) [[9]](https://docs.kernel.org/networking/ip-sysctl.html)：
+2. **全量宿主机内核基线：默认开启 `net.ipv4.tcp_mtu_probing=1` 作为端侧自愈保护**。现实世界中的多云互联、运营商专线和第三方中间件永远无法保证每一跳都乖乖放行 ICMP。因此在全部 Linux 宿主机与容器节点镜像的 `/etc/sysctl.d/99-network-pmtu.conf` 中统一固化 RFC 4821 主动黑洞自愈基线 [[7]](https://datatracker.ietf.org/doc/html/rfc4821) [[3]](https://docs.kernel.org/networking/ip-sysctl.html)：
 
 ```ini
 # 仅在检测到疑似 PMTU 黑洞重传时触发降载并二分上探，常态零性能损耗
@@ -403,7 +403,7 @@ net.ipv4.tcp_base_mss = 1024
 net.ipv4.tcp_min_snd_mss = 536
 ```
 
-需要注意，`tcp_mtu_probing` 只保护 TCP 传输层；若业务逐步采用基于 UDP 的 HTTP/3（QUIC）或自研 UDP RPC，则必须在传输层库中显式开启符合 RFC 8899 的 DPLPMTUD 探测机制 [[3]](https://datatracker.ietf.org/doc/html/rfc8899)，并在客户端初始化时将首包 UDP 载荷严格控制在 1200 字节的安全基线以内。
+需要注意，`tcp_mtu_probing` 只保护 TCP 传输层；若业务逐步采用基于 UDP 的 HTTP/3（QUIC）或自研 UDP RPC，则必须在传输层库中显式开启符合 RFC 8899 的 DPLPMTUD 探测机制 [[16]](https://datatracker.ietf.org/doc/html/rfc8899)，并在客户端初始化时将首包 UDP 载荷严格控制在 1200 字节的安全基线以内。
 
 3. **隧道网关与覆盖网络规划：物理层 Jumbo Frame 优先，否则统一 MTU 与双向 MSS Clamping**。在自建数据中心与可控云专线上，治本之策是把承载隧道的底层物理网络（Underlay）MTU 抬高至巨帧（例如 9000 字节或至少 1600 字节），从而让上层 VXLAN、Geneve 或 WireGuard 封装完成后，租户可见的虚拟网卡（Overlay）依然保持标准 1500 字节，彻底消除端网 MTU 差。如果受限于公云跨区链路或第三方专线无法开启物理巨帧，则必须做到两点联动：一是通过 DHCP Option 26、RA（Router Advertisement）或 CNI 插件配置把业务侧 Pod/宿主机网卡 MTU 统一对齐到 1420 字节；二是在所有跨区隧道网关转发链上常驻双向 TCP MSS Clamping（`--clamp-mss-to-pmtu` 或显式设置 1360 字节），把任何漏网的 1500 字节主机在三次握手阶段提前压回安全区间。
 
@@ -431,37 +431,37 @@ increase(node_netstat_TcpExt_TCPMTUPFail[5m]) > 5
 
 ## 参考文献
 
-[1] J. Mogul, S. Deering. RFC 1191: Path MTU Discovery (IPv4 DF bit and ICMP Fragmentation Needed). (https://datatracker.ietf.org/doc/html/rfc1191)
+[1] Linux man-pages Project. `ping(8)` — Send ICMP ECHO_REQUEST (`-M do` DF flag and `-s` payload sizing). [https://man7.org/linux/man-pages/man8/ping.8.html](https://man7.org/linux/man-pages/man8/ping.8.html)
 
-[2] M. Mathis, J. Heffner. RFC 4821: Packetization Layer Path MTU Discovery (PLPMTUD). (https://datatracker.ietf.org/doc/html/rfc4821)
+[2] Linux man-pages Project. `ss(8)` — Socket Statistics (`-tin`, `Send-Q`, `mss`, `pmtu`, `rto`, `retrans`). [https://man7.org/linux/man-pages/man8/ss.8.html](https://man7.org/linux/man-pages/man8/ss.8.html)
 
-[3] G. Fairhurst, T. Jones, M. Tüxen, I. Rüngeler, T. Völker. RFC 8899: Packetization Layer Path MTU Discovery for Datagram Transports (DPLPMTUD). (https://datatracker.ietf.org/doc/html/rfc8899)
+[3] Linux Kernel Documentation. IP Sysctl (`tcp_mtu_probing`, `tcp_base_mss`, `tcp_min_snd_mss`, `ip_no_pmtu_disc`). [https://docs.kernel.org/networking/ip-sysctl.html](https://docs.kernel.org/networking/ip-sysctl.html)
 
-[4] J. McCann, S. Deering, J. Mogul, R. Hinden. RFC 8201: Path MTU Discovery for IP version 6 (ICMPv6 Type 2 Packet Too Big). (https://datatracker.ietf.org/doc/html/rfc8201)
+[4] Linux Kernel Documentation. SNMP Counter (`IcmpInDestUnreachs`, `IcmpMsgInType3`, `TcpExtTCPMTUPFail`, `TcpExtTCPMTUPSuccess`). [https://docs.kernel.org/networking/snmp_counter.html](https://docs.kernel.org/networking/snmp_counter.html)
 
-[5] J. Postel. RFC 792: Internet Control Message Protocol (Destination Unreachable Type 3 Code 4). (https://datatracker.ietf.org/doc/html/rfc792)
+[5] J. Mogul, S. Deering. RFC 1191: Path MTU Discovery (IPv4 DF bit and ICMP Fragmentation Needed). [https://datatracker.ietf.org/doc/html/rfc1191](https://datatracker.ietf.org/doc/html/rfc1191)
 
-[6] K. Lahey. RFC 2923: TCP Problems with Path MTU Discovery (PMTU Black Holes and Firewall ICMP Filtering). (https://datatracker.ietf.org/doc/html/rfc2923)
+[6] J. Postel. RFC 792: Internet Control Message Protocol (Destination Unreachable Type 3 Code 4). [https://datatracker.ietf.org/doc/html/rfc792](https://datatracker.ietf.org/doc/html/rfc792)
 
-[7] M. Mahalingam et al. RFC 7348: Virtual eXtensible Local Area Network (VXLAN) Encapsulation Overhead. (https://datatracker.ietf.org/doc/html/rfc7348)
+[7] M. Mathis, J. Heffner. RFC 4821: Packetization Layer Path MTU Discovery (PLPMTUD). [https://datatracker.ietf.org/doc/html/rfc4821](https://datatracker.ietf.org/doc/html/rfc4821)
 
-[8] J. Gross, I. Ganga, T. Sridhar. RFC 8926: Geneve — Generic Network Virtualization Encapsulation. (https://datatracker.ietf.org/doc/html/rfc8926)
+[8] Linux man-pages Project. `iptables-extensions(8)` — `TCPMSS` target (`--set-mss`, `--clamp-mss-to-pmtu`). [https://man7.org/linux/man-pages/man8/iptables-extensions.8.html](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html)
 
-[9] Linux Kernel Documentation. IP Sysctl (`tcp_mtu_probing`, `tcp_base_mss`, `tcp_min_snd_mss`, `ip_no_pmtu_disc`). (https://docs.kernel.org/networking/ip-sysctl.html)
+[9] Linux man-pages Project. `ip-route(8)` — Routing Table Management (`ip route get`, `mtu lock`, `advmss`). [https://man7.org/linux/man-pages/man8/ip-route.8.html](https://man7.org/linux/man-pages/man8/ip-route.8.html)
 
-[10] Linux Kernel Documentation. SNMP Counter (`IcmpInDestUnreachs`, `IcmpMsgInType3`, `TcpExtTCPMTUPFail`, `TcpExtTCPMTUPSuccess`). (https://docs.kernel.org/networking/snmp_counter.html)
+[10] M. Mahalingam et al. RFC 7348: Virtual eXtensible Local Area Network (VXLAN) Encapsulation Overhead. [https://datatracker.ietf.org/doc/html/rfc7348](https://datatracker.ietf.org/doc/html/rfc7348)
 
-[11] Linux man-pages Project. `ss(8)` — Socket Statistics (`-tin`, `Send-Q`, `mss`, `pmtu`, `rto`, `retrans`). (https://man7.org/linux/man-pages/man8/ss.8.html)
+[11] J. Gross, I. Ganga, T. Sridhar. RFC 8926: Geneve — Generic Network Virtualization Encapsulation. [https://datatracker.ietf.org/doc/html/rfc8926](https://datatracker.ietf.org/doc/html/rfc8926)
 
-[12] Linux man-pages Project. `ping(8)` — Send ICMP ECHO_REQUEST (`-M do` DF flag and `-s` payload sizing). (https://man7.org/linux/man-pages/man8/ping.8.html)
+[12] WireGuard Official Documentation. Protocol & Cryptography (Encapsulation Header Overhead and Default 1420B MTU). [https://www.wireguard.com/protocol/](https://www.wireguard.com/protocol/)
 
-[13] Linux man-pages Project. `ip-route(8)` — Routing Table Management (`ip route get`, `mtu lock`, `advmss`). (https://man7.org/linux/man-pages/man8/ip-route.8.html)
+[13] K. Lahey. RFC 2923: TCP Problems with Path MTU Discovery (PMTU Black Holes and Firewall ICMP Filtering). [https://datatracker.ietf.org/doc/html/rfc2923](https://datatracker.ietf.org/doc/html/rfc2923)
 
-[14] Linux man-pages Project. `iptables-extensions(8)` — `TCPMSS` target (`--set-mss`, `--clamp-mss-to-pmtu`). (https://man7.org/linux/man-pages/man8/iptables-extensions.8.html)
+[14] J. McCann, S. Deering, J. Mogul, R. Hinden. RFC 8201: Path MTU Discovery for IP version 6 (ICMPv6 Type 2 Packet Too Big). [https://datatracker.ietf.org/doc/html/rfc8201](https://datatracker.ietf.org/doc/html/rfc8201)
 
-[15] Marek Majkowski, Cloudflare Blog. Path MTU discovery in practice (Anycast, ICMP blackholes, and PMTUD mitigation). (https://blog.cloudflare.com/path-mtu-discovery-in-practice/)
+[15] Marek Majkowski, Cloudflare Blog. Path MTU discovery in practice (Anycast, ICMP blackholes, and PMTUD mitigation). [https://blog.cloudflare.com/path-mtu-discovery-in-practice/](https://blog.cloudflare.com/path-mtu-discovery-in-practice/)
 
-[16] WireGuard Official Documentation. Protocol & Cryptography (Encapsulation Header Overhead and Default 1420B MTU). (https://www.wireguard.com/protocol/)
+[16] G. Fairhurst, T. Jones, M. Tüxen, I. Rüngeler, T. Völker. RFC 8899: Packetization Layer Path MTU Discovery for Datagram Transports (DPLPMTUD). [https://datatracker.ietf.org/doc/html/rfc8899](https://datatracker.ietf.org/doc/html/rfc8899)
 
 ---
 

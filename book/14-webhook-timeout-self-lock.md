@@ -4,7 +4,7 @@
 
 ## 核心结论
 
-当集群在计划内节点排空、滚动升级或局部宿主机故障后突发大面积 Pod 无法重建，且控制面出现成批精准 10 秒（或固定 `timeoutSeconds`）的 `FailedCreate` 事件时，第一优先级排查对象应当是动态准入控制器的 `MutatingWebhookConfiguration` 与 `ValidatingWebhookConfiguration`，排在 `kube-scheduler`、集群算力余量与 etcd 故障排查之前。在 Kubernetes 的 API 请求处理管线中，动态准入插件位于对象持久化写入 etcd 之前，而 `kube-scheduler` 只能监听已经成功落盘的 Pod 对象；一旦承担准入拦截的 Webhook 服务自身失去全部存活后端且配置了 `failurePolicy=Fail` 与空的 `namespaceSelector: {}`，它在试图重建自身新副本时就会被自己的拦截规则无限期阻断，把整个集群锁进无法自动逃逸的鸡生蛋死循环 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) [[4]](https://kubernetes.io/docs/concepts/security/controlling-access/)。
+当集群在计划内节点排空、滚动升级或局部宿主机故障后突发大面积 Pod 无法重建，且控制面出现成批精准 10 秒（或固定 `timeoutSeconds`）的 `FailedCreate` 事件时，第一优先级排查对象应当是动态准入控制器的 `MutatingWebhookConfiguration` 与 `ValidatingWebhookConfiguration`，排在 `kube-scheduler`、集群算力余量与 etcd 故障排查之前。在 Kubernetes 的 API 请求处理管线中，动态准入插件位于对象持久化写入 etcd 之前，而 `kube-scheduler` 只能监听已经成功落盘的 Pod 对象；一旦承担准入拦截的 Webhook 服务自身失去全部存活后端且配置了 `failurePolicy=Fail` 与空的 `namespaceSelector: {}`，它在试图重建自身新副本时就会被自己的拦截规则无限期阻断，把整个集群锁进无法自动逃逸的鸡生蛋死循环 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) [[2]](https://kubernetes.io/docs/concepts/security/controlling-access/)。
 
 本次现场取证的决定性证据由三条相互咬合的终端输出组成：`kubectl get events` 暴露 `replicaset/sidecar-injector-7b9f`、`replicaset/pay-api-6c4d` 与 `replicaset/coredns-5f8b` 在创建 Pod 时统一报错 `failed calling webhook "inject.sec.io": context deadline exceeded (10s)`；`kubectl get mutatingwebhookconfiguration sec-injector` 显示核心三元组为 `failurePolicy=Fail`、`namespaceSelector={}` 与 `timeoutSeconds=10`；而 `kubectl -n security-sys get endpoints sidecar-injector` 返回 `<none>`（就绪端点归零），同期 `kube-scheduler-cp-01` 稳健运行 42 天零重启且集群剩余算力超 40%。止血操作上，严禁在未留备份的情况下直接执行 `kubectl delete mutatingwebhookconfiguration` 毁灭现场或盲目重启控制面组件，应先在 30 秒内导出 Webhook 配置 YAML、事件流与 Endpoints 快照，随后通过 `kubectl patch` 向 `namespaceSelector` 写入基于内置标签 `kubernetes.io/metadata.name` 的显式豁免规则（排除 `kube-system` 与 `security-sys`），在保留业务命名空间安全边界的前提下 1 分钟打破自锁，待 `sidecar-injector` 恢复就绪并消化 318 个待建 Pod 后，再以 `PodDisruptionBudget`、拓扑分布约束、`matchConditions` 与进程内 CEL 策略实现长期免疫。
 
@@ -20,7 +20,7 @@ python3 tools/forensics.py webhook_self_lock --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照从全集群事件流中按 `reason=FailedCreate` 过滤并按最后发生时间排序，直接捕获控制面最底层的创建失败现场 [[6]](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)：
+第一组快照从全集群事件流中按 `reason=FailedCreate` 过滤并按最后发生时间排序，直接捕获控制面最底层的创建失败现场 [[3]](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)：
 
 ```text
 $ kubectl get events -A --field-selector reason=FailedCreate --sort-by=.lastTimestamp | tail -n 3
@@ -31,7 +31,7 @@ kube-system   FailedCreate  replicaset/coredns-5f8b          Internal error occu
 
 这三行跨命名空间的失败记录构成了典型的「自指犯罪现场」。最刺眼的证据在第一行 `security-sys`：`replicaset/sidecar-injector-7b9f` 试图为安全注入器自身拉起新 Pod，却被 `kube-apiserver` 转发去调用 `https://sidecar-injector.security-sys.svc:443/mutate`，并在等待 10 秒后报 `context deadline exceeded (10s)`。负责全集群准入的守门人把自己锁在了门外，而开锁钥匙就在门内尚未启动的自己手里。
 
-第二组快照直接拉取动态准入对象 `sec-injector` 的三个关键字段 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) [[3]](https://kubernetes.io/docs/reference/kubernetes-api/extend-resources/mutating-webhook-configuration-v1/)：
+第二组快照直接拉取动态准入对象 `sec-injector` 的三个关键字段 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) [[4]](https://kubernetes.io/docs/reference/kubernetes-api/extend-resources/mutating-webhook-configuration-v1/)：
 
 ```text
 $ kubectl get mutatingwebhookconfiguration sec-injector -o jsonpath='{.webhooks[0].failurePolicy} {.webhooks[0].namespaceSelector} {.webhooks[0].timeoutSeconds}'
@@ -57,9 +57,9 @@ sidecar-injector   <none>      180d
 
 面对「节点排空 + 318 个 Pod 停滞」的 P0 告警，值班工程师很容易被三条表象假线索（Red Herrings）引入歧途：
 
-- **干扰假线索一（RH-1）：`kube-scheduler` 卡死导致 Pod 全部停在 Pending**。告警摘要写着 `318 pods stuck Pending/Terminating`，常让人本能怀疑调度器故障或选主丢失。实际上，`FailedCreate` 发生在 `ReplicaSet` 调 `kube-apiserver` 创建 Pod 的准入阶段，Pod 对象尚未写入 etcd，调度器的 `activeQ` 待调度队列自始至终为空 [[4]](https://kubernetes.io/docs/concepts/security/controlling-access/) [[5]](https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/)，重启调度器毫无作用。
+- **干扰假线索一（RH-1）：`kube-scheduler` 卡死导致 Pod 全部停在 Pending**。告警摘要写着 `318 pods stuck Pending/Terminating`，常让人本能怀疑调度器故障或选主丢失。实际上，`FailedCreate` 发生在 `ReplicaSet` 调 `kube-apiserver` 创建 Pod 的准入阶段，Pod 对象尚未写入 etcd，调度器的 `activeQ` 待调度队列自始至终为空 [[2]](https://kubernetes.io/docs/concepts/security/controlling-access/) [[5]](https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/)，重启调度器毫无作用。
 - **干扰假线索二（RH-2）：节点排空触发集群 CPU/内存容量耗尽**。故障紧随 `kubectl drain` 爆发，容易诱使团队急着扩容节点池。实测集群剩余可分配 CPU 与内存均超过 40%，且无任何 `FailedScheduling` 事件；即便立刻扩出新节点，新节点上的系统 DaemonSet 创建 Pod 时同样会被 `inject.sec.io` 拦截 10 秒。
-- **干扰假线索三（RH-3）：`kubectl get pods` 看不到新建 Pod，误判 `kube-controller-manager` 停转**。执行 `kubectl get pods -A | grep Pending` 几乎空白，只能看到维护节点上少量 `Terminating` 老副本和 Deployment 的 `READY` 缺口。实际上 `ReplicaSet` 控制器一直在后台按指数退避循环调用 `POST /pods`，只是每次都被准入层当场驳回、从未生成 Pod 对象，挣扎痕迹全部落在 `ReplicaSet` 的 `FailedCreate` 事件里 [[6]](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)。
+- **干扰假线索三（RH-3）：`kubectl get pods` 看不到新建 Pod，误判 `kube-controller-manager` 停转**。执行 `kubectl get pods -A | grep Pending` 几乎空白，只能看到维护节点上少量 `Terminating` 老副本和 Deployment 的 `READY` 缺口。实际上 `ReplicaSet` 控制器一直在后台按指数退避循环调用 `POST /pods`，只是每次都被准入层当场驳回、从未生成 Pod 对象，挣扎痕迹全部落在 `ReplicaSet` 的 `FailedCreate` 事件里 [[3]](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)。
 
 ## 1 分钟止血与现场保全
 
@@ -97,7 +97,7 @@ kubectl get --raw /metrics 2>/dev/null | grep -E 'apiserver_admission_webhook_(r
 
 快照落地后立刻执行最小爆炸半径破局，目标是斩断 `sidecar-injector` 与控制面对 `inject.sec.io` 的自指依赖，同时尽量守住业务命名空间的安全基线。
 
-1. **首选止血动作：按内置标签 `kubernetes.io/metadata.name` 精准豁免 `security-sys` 与 `kube-system`**。Kubernetes 1.21+ 自动为每个 Namespace 写入不可伪造的 `kubernetes.io/metadata.name` 标签 [[11]](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/)。一次原子 `json patch` 即可在 1 秒内放行关键命名空间，同时保持 `payments` 等业务命名空间继续处于 `failurePolicy=Fail` 保护下 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)：
+1. **首选止血动作：按内置标签 `kubernetes.io/metadata.name` 精准豁免 `security-sys` 与 `kube-system`**。Kubernetes 1.21+ 自动为每个 Namespace 写入不可伪造的 `kubernetes.io/metadata.name` 标签 [[6]](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/)。一次原子 `json patch` 即可在 1 秒内放行关键命名空间，同时保持 `payments` 等业务命名空间继续处于 `failurePolicy=Fail` 保护下 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)：
 
 ```bash
 # 先核对 webhooks 数组索引与名称
@@ -167,7 +167,7 @@ kubectl get pods -A --field-selector=status.phase=Pending,spec.nodeName='' --no-
 
 现场核验给出双重反证：第一，`kube-scheduler-cp-01` 连续运行 42 天零重启，Lease `renewTime` 每 2 秒正常续期，且 `scheduler_pending_pods{queue="active"}` 为 0；第二，全集群未绑定节点的 `Pending` Pod 数量几乎为零，而 `FailedCreate` 事件却刷屏数百条。
 
-由此同步证伪 RH-1 与 RH-3：`kube-scheduler` 队列完全为空，根本没有待调度对象；告警摘要中的 `318 pods stuck Pending/Terminating` 实为监控把「维护节点上尚未退出完毕的 `Terminating` 旧副本」与「`kube_replicaset_spec_replicas - kube_replicaset_status_ready_replicas` 副本缺口」合并统计的结果。在底层对象模型里，这些缺失 Pod 连 `metadata.uid` 都没拿到，就在准入层被直接驳回在 `FailedCreate` 门外 [[6]](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)。
+由此同步证伪 RH-1 与 RH-3：`kube-scheduler` 队列完全为空，根本没有待调度对象；告警摘要中的 `318 pods stuck Pending/Terminating` 实为监控把「维护节点上尚未退出完毕的 `Terminating` 旧副本」与「`kube_replicaset_spec_replicas - kube_replicaset_status_ready_replicas` 副本缺口」合并统计的结果。在底层对象模型里，这些缺失 Pod 连 `metadata.uid` 都没拿到，就在准入层被直接驳回在 `FailedCreate` 门外 [[3]](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)。
 
 ### 第 5 分钟：证伪假线索二（节点排空耗尽集群 CPU 与内存容量）
 
@@ -221,7 +221,7 @@ kubectl -n security-sys get deploy sidecar-injector -o jsonpath='replicas={.spec
 
 ### Kubernetes API 准入管线与鸡生蛋死锁拓扑
 
-每一次 `ReplicaSet` 控制器（运行在 `kube-controller-manager` 进程内）试图补齐一个缺失的 Pod 时，都会向 `kube-apiserver` 发起一次 `POST /api/v1/namespaces/<ns>/pods` HTTP 请求。该请求在 `kube-apiserver` 内部必须严格按先后顺序穿越七道关卡，缺一不可 [[2]](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) [[4]](https://kubernetes.io/docs/concepts/security/controlling-access/)：
+每一次 `ReplicaSet` 控制器（运行在 `kube-controller-manager` 进程内）试图补齐一个缺失的 Pod 时，都会向 `kube-apiserver` 发起一次 `POST /api/v1/namespaces/<ns>/pods` HTTP 请求。该请求在 `kube-apiserver` 内部必须严格按先后顺序穿越七道关卡，缺一不可 [[9]](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) [[2]](https://kubernetes.io/docs/concepts/security/controlling-access/)：
 
 ```text
 HTTP POST /pods
@@ -280,7 +280,7 @@ $$
 L_{\text{lock}} = \lambda \cdot T_{\text{timeout}} = 25 \times 10.0 = 250\text{ inflight requests}
 $$
 
-正常情况下，每秒 25 次 Pod 创建在 `kube-apiserver` 里平均只占用不到 1 个并发处理槽位；一旦陷入 10 秒超时死锁，同一时刻挂在 `kube-apiserver` 内存里干等 Webhook 响应的并发写请求瞬间暴涨至 250 个。在 Kubernetes API Priority and Fairness（APF）流控模型下，`kube-apiserver` 默认的 `--max-mutating-requests-inflight` 参数为 200（全部非只读请求共享并发池，按 PriorityLevel 切分并发座位数 `concurrencyShares`）[[14]](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/)。这意味着只要单条失联的 `timeoutSeconds=10` Webhook 持续承接超过 20 req/s 的写尝试，就足以把整个 `kube-apiserver` 对应优先级队列（如 `workload-low` / `workload-high`）的并发座位打满，引发队头阻塞（Head-of-Line Blocking），连原本不归 `sec-injector` 管的 Service、EndpointSlice 或 Deployment 更新请求也会开始排队甚至收到 HTTP `429 Too Many Requests`。如果集群内不幸存在多条串联的失效 Webhook，单请求最坏等待时间还会线性叠加，甚至击穿 `kube-apiserver` 自身的 `--request-timeout`（默认 60 秒）。
+正常情况下，每秒 25 次 Pod 创建在 `kube-apiserver` 里平均只占用不到 1 个并发处理槽位；一旦陷入 10 秒超时死锁，同一时刻挂在 `kube-apiserver` 内存里干等 Webhook 响应的并发写请求瞬间暴涨至 250 个。在 Kubernetes API Priority and Fairness（APF）流控模型下，`kube-apiserver` 默认的 `--max-mutating-requests-inflight` 参数为 200（全部非只读请求共享并发池，按 PriorityLevel 切分并发座位数 `concurrencyShares`）[[10]](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/)。这意味着只要单条失联的 `timeoutSeconds=10` Webhook 持续承接超过 20 req/s 的写尝试，就足以把整个 `kube-apiserver` 对应优先级队列（如 `workload-low` / `workload-high`）的并发座位打满，引发队头阻塞（Head-of-Line Blocking），连原本不归 `sec-injector` 管的 Service、EndpointSlice 或 Deployment 更新请求也会开始排队甚至收到 HTTP `429 Too Many Requests`。如果集群内不幸存在多条串联的失效 Webhook，单请求最坏等待时间还会线性叠加，甚至击穿 `kube-apiserver` 自身的 `--request-timeout`（默认 60 秒）。
 
 顺带解释一个常被细心读者追问的现场数字细节：为什么死锁窗口里的 `webhook_error_rate_pct` 测得为 99.54%，而不是理论上的 100.00%？在真实生产 PromQL 滑动窗口（例如 5 分钟 `rate()`）里，靠近排空发生瞬间 `t = 6 min` 前几秒仍在途完成的零星成功请求，以及部分绕过该规则路径（如不满足特定 `operations` 或在 Endpoints 摘除前极短时间窗内完成 TCP 建连的尾部放行请求），会在分母中留下约 0.46% 的历史成功样本，因此实时告警大盘上的失败率通常会定格在 99.4%–99.6% 区间（本次 `seed=42` 实测帧为 99.54%），这也是区分「持续稳态完全失联」与「半丢包抖动」的典型观测特征。
 
@@ -308,7 +308,7 @@ $$
 
 ### 关键架构防御参数深析：`reinvocationPolicy` 与 `matchConditions`
 
-动态准入配置中还有两个极易踩坑的高级机制需要明确 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) [[3]](https://kubernetes.io/docs/reference/kubernetes-api/extend-resources/mutating-webhook-configuration-v1/)：
+动态准入配置中还有两个极易踩坑的高级机制需要明确 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) [[4]](https://kubernetes.io/docs/reference/kubernetes-api/extend-resources/mutating-webhook-configuration-v1/)：
 
 - **慎用 `reinvocationPolicy: IfNeeded`**：当集群存在多个变更 Webhook 且后者修改了对象时，`IfNeeded` 会触发 `kube-apiserver` 二次回调前者。正常期用于解决插件顺序依赖，但在下游超时故障期会把单请求准入耗时与 APF 槽位占用直接翻倍，生产环境应默认保持 `Never`。
 - **善用 `matchConditions`（CEL 前置短路）**：Kubernetes 1.30 GA 的 `matchConditions` 允许在 Webhook 对象中编写最多 64 条轻量 CEL 表达式，在 `kube-apiserver` 进程内存里微秒级求值；将排除系统命名空间、排除 `system:serviceaccount:kube-system:*` 及显式跳过注解前置到 `matchConditions` 中，可在发出外部 HTTPS 请求前直接短路放行，把潜在死锁面压缩至物理最小。
@@ -361,7 +361,7 @@ done | awk -F'\t' '{
 
 从单次解套走向架构级免疫，必须按「拓扑防归零 -> 准入面收口 -> 去外部网络依赖 -> 演练常态化」四个层次系统加固。
 
-1. **第一层防线：为所有准入控制器强制配置 `PodDisruptionBudget` 与跨节点/跨可用区拓扑分布约束**。在 Kubernetes 中，`kubectl drain` 底层默认调用 Eviction API（而非暴力删除），会严格遵守对象的 `PodDisruptionBudget`（PDB）约束 [[7]](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/) [[8]](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)。对于 `sidecar-injector` 这类关键平台控制面组件，最低基线是 `replicas >= 3`、配置 `minAvailable: 1`（推荐 3 副本配 `minAvailable: 2` 或 `maxUnavailable: 1`），并叠加 `topologySpreadConstraints`（结合 `podAntiAffinity`）将副本强制打散到不同物理宿主机与可用区 [[9]](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/) [[10]](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)。这样一来，即便运维自动化工具并发排空多台节点，Eviction API 也会在试图驱逐最后一个存活副本前硬性拒绝，迫使排空等待新副本在健康节点就绪后再继续，从源头杜绝计划内维护把 Endpoints 清零。
+1. **第一层防线：为所有准入控制器强制配置 `PodDisruptionBudget` 与跨节点/跨可用区拓扑分布约束**。在 Kubernetes 中，`kubectl drain` 底层默认调用 Eviction API（而非暴力删除），会严格遵守对象的 `PodDisruptionBudget`（PDB）约束 [[7]](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/) [[8]](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)。对于 `sidecar-injector` 这类关键平台控制面组件，最低基线是 `replicas >= 3`、配置 `minAvailable: 1`（推荐 3 副本配 `minAvailable: 2` 或 `maxUnavailable: 1`），并叠加 `topologySpreadConstraints`（结合 `podAntiAffinity`）将副本强制打散到不同物理宿主机与可用区 [[11]](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/) [[12]](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)。这样一来，即便运维自动化工具并发排空多台节点，Eviction API 也会在试图驱逐最后一个存活副本前硬性拒绝，迫使排空等待新副本在健康节点就绪后再继续，从源头杜绝计划内维护把 Endpoints 清零。
 
 ```yaml
 apiVersion: policy/v1
@@ -408,7 +408,7 @@ spec:
 
 配置中顺手加上 `priorityClassName: system-cluster-critical`，还能防止极端内存紧张时节点 kubelet 优先驱逐安全注入器自身，把「非计划资源抢占导致 Endpoints 归零」的缺口一并封住。
 
-2. **第二层防线：收口 Webhook `namespaceSelector`、`matchConditions` 与 `timeoutSeconds`**。PDB 只能防御计划内自主中断（Voluntary Disruptions），无法阻止整机断电或交换机割接这类非计划中断（Involuntary Disruptions）[[8]](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)。因此无论副本数有多少，任何 `failurePolicy: Fail` 的动态准入配置都必须把「控制面与自身豁免」写死在规则定义里，这是 Istio Sidecar 注入器与 OPA Gatekeeper 等成熟云原生生态反复血泪沉淀后的铁律 [[15]](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/) [[16]](https://open-policy-agent.github.io/gatekeeper/website/docs/exempt-namespaces/)。同时将 `timeoutSeconds` 从默认 10 秒收敛至 2 至 3 秒，把单次异常对 `kube-apiserver` APF 并发槽位的占用压低 70%–80%，并在可用性要求高于强拦截的非关键业务场景改用显式 Opt-in 标签选择（例如仅匹配带有 `sec-inject: enabled` 标签的命名空间）替代默认拦截全集群的 Opt-out 模式 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)：
+2. **第二层防线：收口 Webhook `namespaceSelector`、`matchConditions` 与 `timeoutSeconds`**。PDB 只能防御计划内自主中断（Voluntary Disruptions），无法阻止整机断电或交换机割接这类非计划中断（Involuntary Disruptions）[[8]](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)。因此无论副本数有多少，任何 `failurePolicy: Fail` 的动态准入配置都必须把「控制面与自身豁免」写死在规则定义里，这是 Istio Sidecar 注入器与 OPA Gatekeeper 等成熟云原生生态反复血泪沉淀后的铁律 [[13]](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/) [[14]](https://open-policy-agent.github.io/gatekeeper/website/docs/exempt-namespaces/)。同时将 `timeoutSeconds` 从默认 10 秒收敛至 2 至 3 秒，把单次异常对 `kube-apiserver` APF 并发槽位的占用压低 70%–80%，并在可用性要求高于强拦截的非关键业务场景改用显式 Opt-in 标签选择（例如仅匹配带有 `sec-inject: enabled` 标签的命名空间）替代默认拦截全集群的 Opt-out 模式 [[1]](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)：
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -446,7 +446,7 @@ webhooks:
         port: 443
 ```
 
-3. **第三层防线：将纯校验与声明式轻量变更迁入进程内 `ValidatingAdmissionPolicy` 与 `MutatingAdmissionPolicy`（CEL）**。追根溯源，外部 Admission Webhook 之所以脆弱，是因为它强行在 `kube-apiserver` 的同步写关键路径上串入了一次跨网络、跨 Pod 生命周期、依赖外部 TLS 证书轮转的 RPC 调用。对于绝大多数策略校验（例如禁止特权容器、强制镜像仓库前缀、检查必填标签与资源配额），应当优先迁移到 Kubernetes 1.30 GA 的进程内 `ValidatingAdmissionPolicy` [[12]](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)；而对于只需追加固定注解、环境变量或标准默认值的声明式变更场景，可以跟踪并采用在 Kubernetes 1.32+ 演进的 `MutatingAdmissionPolicy` [[13]](https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/)。CEL 策略直接在 `kube-apiserver` 进程内毫秒级编译求值，既不需要部署独立的 Webhook Pod 和 Service，也不存在 Endpoints 归零、证书过期或网络超时自锁的物理可能。仅把真正需要访问外部密钥库、动态签发身份或做复杂模板渲染的重型注入保留在外置 Webhook 中，并按最高控制面等级托管。
+3. **第三层防线：将纯校验与声明式轻量变更迁入进程内 `ValidatingAdmissionPolicy` 与 `MutatingAdmissionPolicy`（CEL）**。追根溯源，外部 Admission Webhook 之所以脆弱，是因为它强行在 `kube-apiserver` 的同步写关键路径上串入了一次跨网络、跨 Pod 生命周期、依赖外部 TLS 证书轮转的 RPC 调用。对于绝大多数策略校验（例如禁止特权容器、强制镜像仓库前缀、检查必填标签与资源配额），应当优先迁移到 Kubernetes 1.30 GA 的进程内 `ValidatingAdmissionPolicy` [[15]](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)；而对于只需追加固定注解、环境变量或标准默认值的声明式变更场景，可以跟踪并采用在 Kubernetes 1.32+ 演进的 `MutatingAdmissionPolicy` [[16]](https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/)。CEL 策略直接在 `kube-apiserver` 进程内毫秒级编译求值，既不需要部署独立的 Webhook Pod 和 Service，也不存在 Endpoints 归零、证书过期或网络超时自锁的物理可能。仅把真正需要访问外部密钥库、动态签发身份或做复杂模板渲染的重型注入保留在外置 Webhook 中，并按最高控制面等级托管。
 
 4. **第四层防线：把 Webhook 延迟/错误率指标与「强制排空演练」纳入日常红线**。在 Prometheus 中为 `kube-apiserver` 暴露的原生指标建立两道前置告警：一是当任意 `failurePolicy=Fail` Webhook 的就绪 Endpoints 低于 2 个、或单次调用 P99 耗时超过 `timeoutSeconds` 的 30% 时立即触发 P2 预警，把单点隐患拦截在维护排空之前；二是任何新增 `MutatingWebhookConfiguration` 或 `ValidatingWebhookConfiguration` 上线准入评审前，必须在测试集群强制跑通一次「全量排空其承载节点并验证 `kube-system` 与自身命名空间仍可正常创建 Pod」的破坏性验证，只有真正抗住全排空演练不自锁的策略才允许合入生产。
 
@@ -474,37 +474,37 @@ histogram_quantile(0.99, sum by (name, le) (
 
 ## 参考文献
 
-[1] Kubernetes Documentation. Dynamic Admission Control (MutatingWebhookConfiguration, `failurePolicy`, `timeoutSeconds`, `namespaceSelector`, `reinvocationPolicy`, `matchConditions`, and Avoiding Deadlocks). (https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)
+[1] Kubernetes Documentation. Dynamic Admission Control (MutatingWebhookConfiguration, `failurePolicy`, `timeoutSeconds`, `namespaceSelector`, `reinvocationPolicy`, `matchConditions`, and Avoiding Deadlocks). [https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)
 
-[2] Kubernetes Documentation. Admission Controllers Reference (`MutatingAdmissionWebhook` and `ValidatingAdmissionWebhook` Execution Phases). (https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/)
+[2] Kubernetes Documentation. Controlling Access to the Kubernetes API (Authentication, Authorization, Admission Control, and etcd Persistence Pipeline). [https://kubernetes.io/docs/concepts/security/controlling-access/](https://kubernetes.io/docs/concepts/security/controlling-access/)
 
-[3] Kubernetes Documentation. MutatingWebhookConfiguration v1 API Specification. (https://kubernetes.io/docs/reference/kubernetes-api/extend-resources/mutating-webhook-configuration-v1/)
+[3] Kubernetes Documentation. ReplicaSet Controller Reconciliation and Pod Creation Lifecycle. [https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)
 
-[4] Kubernetes Documentation. Controlling Access to the Kubernetes API (Authentication, Authorization, Admission Control, and etcd Persistence Pipeline). (https://kubernetes.io/docs/concepts/security/controlling-access/)
+[4] Kubernetes Documentation. MutatingWebhookConfiguration v1 API Specification. [https://kubernetes.io/docs/reference/kubernetes-api/extend-resources/mutating-webhook-configuration-v1/](https://kubernetes.io/docs/reference/kubernetes-api/extend-resources/mutating-webhook-configuration-v1/)
 
-[5] Kubernetes Documentation. Kubernetes Scheduler (`kube-scheduler` Watch Queue and Pod Node Binding). (https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/)
+[5] Kubernetes Documentation. Kubernetes Scheduler (`kube-scheduler` Watch Queue and Pod Node Binding). [https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/](https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/)
 
-[6] Kubernetes Documentation. ReplicaSet Controller Reconciliation and Pod Creation Lifecycle. (https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)
+[6] Kubernetes Documentation. Namespaces and Automatic `kubernetes.io/metadata.name` Labeling. [https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/)
 
-[7] Kubernetes Documentation. Safely Drain a Node (`kubectl drain`, Cordon, Eviction API, and PDB Interaction). (https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/)
+[7] Kubernetes Documentation. Safely Drain a Node (`kubectl drain`, Cordon, Eviction API, and PDB Interaction). [https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/)
 
-[8] Kubernetes Documentation. Disruptions and PodDisruptionBudget (Voluntary vs. Involuntary Disruptions). (https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
+[8] Kubernetes Documentation. Disruptions and PodDisruptionBudget (Voluntary vs. Involuntary Disruptions). [https://kubernetes.io/docs/concepts/workloads/pods/disruptions/](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
 
-[9] Kubernetes Documentation. Pod Topology Spread Constraints (`maxSkew`, `topologyKey`, and `DoNotSchedule`). (https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
+[9] Kubernetes Documentation. Admission Controllers Reference (`MutatingAdmissionWebhook` and `ValidatingAdmissionWebhook` Execution Phases). [https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/)
 
-[10] Kubernetes Documentation. Assigning Pods to Nodes (Inter-pod Affinity and Anti-affinity). (https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)
+[10] Kubernetes Documentation. API Priority and Fairness (Concurrency Seats and Request Flow Control). [https://kubernetes.io/docs/concepts/cluster-administration/flow-control/](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/)
 
-[11] Kubernetes Documentation. Namespaces and Automatic `kubernetes.io/metadata.name` Labeling. (https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/)
+[11] Kubernetes Documentation. Pod Topology Spread Constraints (`maxSkew`, `topologyKey`, and `DoNotSchedule`). [https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
 
-[12] Kubernetes Documentation. ValidatingAdmissionPolicy (In-process CEL Validation Admission). (https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
+[12] Kubernetes Documentation. Assigning Pods to Nodes (Inter-pod Affinity and Anti-affinity). [https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)
 
-[13] Kubernetes Documentation. MutatingAdmissionPolicy (In-process CEL Mutation Admission). (https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/)
+[13] Istio Documentation. Installing the Sidecar (Webhook `failurePolicy`, Namespace Selection, and Avoiding Control-Plane Deadlocks). [https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/)
 
-[14] Kubernetes Documentation. API Priority and Fairness (Concurrency Seats and Request Flow Control). (https://kubernetes.io/docs/concepts/cluster-administration/flow-control/)
+[14] Open Policy Agent Gatekeeper Documentation. Exempting Namespaces from Admission Control. [https://open-policy-agent.github.io/gatekeeper/website/docs/exempt-namespaces/](https://open-policy-agent.github.io/gatekeeper/website/docs/exempt-namespaces/)
 
-[15] Istio Documentation. Installing the Sidecar (Webhook `failurePolicy`, Namespace Selection, and Avoiding Control-Plane Deadlocks). (https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/)
+[15] Kubernetes Documentation. ValidatingAdmissionPolicy (In-process CEL Validation Admission). [https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
 
-[16] Open Policy Agent Gatekeeper Documentation. Exempting Namespaces from Admission Control. (https://open-policy-agent.github.io/gatekeeper/website/docs/exempt-namespaces/)
+[16] Kubernetes Documentation. MutatingAdmissionPolicy (In-process CEL Mutation Admission). [https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/](https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/)
 
 ---
 

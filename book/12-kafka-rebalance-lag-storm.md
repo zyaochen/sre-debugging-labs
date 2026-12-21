@@ -4,9 +4,9 @@
 
 ## 核心结论
 
-当 Kafka 消费组在全部 Pod 存活、零重启、CPU 偏低且 Broker 充裕的条件下出现吞吐暴跌与 Lag 直线攀升时，首要排查对象应当是协调层的连续重平衡风暴（Rebalance Storm），排在 Broker 磁盘 I/O 与进程崩溃排查之前。自 KIP-62 起，Apache Kafka 将「进程存活」与「业务消费进度」拆成两条独立时钟：后台心跳线程用 `session.timeout.ms` 维持成员连接活性，主线程则必须每隔不超过 `max.poll.interval.ms` 调用一次 `poll()` 证明未陷入阻塞 [[1]](https://kafka.apache.org/documentation/#consumerconfigs) [[5]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-62%3A+Allow+consumer+to+send+heartbeats+from+a+background+thread)。一旦单批同步耗时越过 `max.poll.interval.ms`（默认 300000 ms），即便 CPU 仅 22% 且后台心跳从未断连，心跳线程也会判定主循环失活并主动发送 `LeaveGroup`，触发全组重平衡 [[10]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java)。
+当 Kafka 消费组在全部 Pod 存活、零重启、CPU 偏低且 Broker 充裕的条件下出现吞吐暴跌与 Lag 直线攀升时，首要排查对象应当是协调层的连续重平衡风暴（Rebalance Storm），排在 Broker 磁盘 I/O 与进程崩溃排查之前。自 KIP-62 起，Apache Kafka 将「进程存活」与「业务消费进度」拆成两条独立时钟：后台心跳线程用 `session.timeout.ms` 维持成员连接活性，主线程则必须每隔不超过 `max.poll.interval.ms` 调用一次 `poll()` 证明未陷入阻塞 [[1]](https://kafka.apache.org/documentation/#consumerconfigs) [[2]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-62%3A+Allow+consumer+to+send+heartbeats+from+a+background+thread)。一旦单批同步耗时越过 `max.poll.interval.ms`（默认 300000 ms），即便 CPU 仅 22% 且后台心跳从未断连，心跳线程也会判定主循环失活并主动发送 `LeaveGroup`，触发全组重平衡 [[3]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java)。
 
-本次取证的三组硬证据形成闭环：`kafka-consumer-groups.sh --describe --state` 显示 `billing-enrich` 采用 `range` 策略、停在 `PreparingRebalance` 且成员跌至 23，60 分钟内 Group Generation 从 412 跳至 431（每小时 19 轮） [[2]](https://kafka.apache.org/documentation/#basic_ops_consumer_group)；消费者日志记录 `billing-07` 处理 500 条消息耗时 356980 ms 击穿 300000 ms 红线，紧接着抛出 `CommitFailedException` 并按 Eager 协议吊销分区重新入组 [[12]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CommitFailedException.java)；Broker 宿主机 `iostat -xz` 证实 `nvme0n1` 的 `w_await` 为 0.85 ms、`%util` 仅 9.4% [[15]](https://man7.org/linux/man-pages/man1/iostat.1.html)。止血时严禁盲目滚动重启 24 个 Pod，应先在 30 秒内保全组状态、日志与线程栈，再将 `max.poll.records` 从 500 降至 50（单批耗时压回 35.5 秒）并给外部风控 RPC 加上硬超时与熔断，随后两阶段切至 `CooperativeStickyAssignor`、静态成员身份与异步有界背压架构根治 [[7]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) [[6]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-345%3A+Introduce+static+membership+protocol+to+reduce+consumer+rebalances)。
+本次取证的三组硬证据形成闭环：`kafka-consumer-groups.sh --describe --state` 显示 `billing-enrich` 采用 `range` 策略、停在 `PreparingRebalance` 且成员跌至 23，60 分钟内 Group Generation 从 412 跳至 431（每小时 19 轮） [[4]](https://kafka.apache.org/documentation/#basic_ops_consumer_group)；消费者日志记录 `billing-07` 处理 500 条消息耗时 356980 ms 击穿 300000 ms 红线，紧接着抛出 `CommitFailedException` 并按 Eager 协议吊销分区重新入组 [[5]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CommitFailedException.java)；Broker 宿主机 `iostat -xz` 证实 `nvme0n1` 的 `w_await` 为 0.85 ms、`%util` 仅 9.4% [[6]](https://man7.org/linux/man-pages/man1/iostat.1.html)。止血时严禁盲目滚动重启 24 个 Pod，应先在 30 秒内保全组状态、日志与线程栈，再将 `max.poll.records` 从 500 降至 50（单批耗时压回 35.5 秒）并给外部风控 RPC 加上硬超时与熔断，随后两阶段切至 `CooperativeStickyAssignor`、静态成员身份与异步有界背压架构根治 [[7]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) [[8]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-345%3A+Introduce+static+membership+protocol+to+reduce+consumer+rebalances)。
 
 ## 原始取证快照与干扰假线索
 
@@ -20,7 +20,7 @@ python3 tools/forensics.py kafka_rebalance_storm --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照在运维跳板机上直接查询 Kafka 集群中 `billing-enrich` 消费组的协调器归属、分区分配策略、当前状态机阶段与在线成员数 [[2]](https://kafka.apache.org/documentation/#basic_ops_consumer_group)：
+第一组快照在运维跳板机上直接查询 Kafka 集群中 `billing-enrich` 消费组的协调器归属、分区分配策略、当前状态机阶段与在线成员数 [[4]](https://kafka.apache.org/documentation/#basic_ops_consumer_group)：
 
 ```text
 $ kafka-consumer-groups.sh --bootstrap-server kafka:9092 --describe --group billing-enrich --state
@@ -29,9 +29,9 @@ billing-enrich  10.28.4.12:9092      range                PreparingRebalance    
 # Group generation jumped 412 -> 431 in last 60m
 ```
 
-这三行输出已经把消费组协议层的剧烈震荡摊在了桌面上。首先，`COORDINATOR (id:2)` 指向固定节点 `10.28.4.12:9092`，说明协调器自身并未失联；其次，`ASSIGNMENT-STRATEGY` 一栏显示为 `range`，这意味着该消费组仍在使用最古老的 Eager（贪婪式全停）重平衡协议，任何单个成员的进出都会迫使全部成员先交出手中所有分区，再通过全局同步屏障重新领取 [[11]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/ConsumerCoordinator.java)；再次，当前 `STATE` 并非稳态的 `Stable`，而是卡在 `PreparingRebalance`，且成员计数 `#MEMBERS` 掉到了 23（集群部署了 24 个 Pod，恰好缺席 1 个）；最后一行运维补充采自 Coordinator 指标的代际差值更是触目惊心：过去 60 分钟内 Group Generation 从 412 连续跃升到 431，净增 19 次。对于一个无发版、无扩缩容、无节点宕机的稳态消费组，Group Generation 正常情况下连续数天都应当纹丝不动，每小时跳变 19 次意味着全组平均每 3.16 分钟就要经历一次全体停摆。
+这三行输出已经把消费组协议层的剧烈震荡摊在了桌面上。首先，`COORDINATOR (id:2)` 指向固定节点 `10.28.4.12:9092`，说明协调器自身并未失联；其次，`ASSIGNMENT-STRATEGY` 一栏显示为 `range`，这意味着该消费组仍在使用最古老的 Eager（贪婪式全停）重平衡协议，任何单个成员的进出都会迫使全部成员先交出手中所有分区，再通过全局同步屏障重新领取 [[9]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/ConsumerCoordinator.java)；再次，当前 `STATE` 并非稳态的 `Stable`，而是卡在 `PreparingRebalance`，且成员计数 `#MEMBERS` 掉到了 23（集群部署了 24 个 Pod，恰好缺席 1 个）；最后一行运维补充采自 Coordinator 指标的代际差值更是触目惊心：过去 60 分钟内 Group Generation 从 412 连续跃升到 431，净增 19 次。对于一个无发版、无扩缩容、无节点宕机的稳态消费组，Group Generation 正常情况下连续数天都应当纹丝不动，每小时跳变 19 次意味着全组平均每 3.16 分钟就要经历一次全体停摆。
 
-第二组快照采自故障现场消费者容器 `billing-07` 的应用与 Kafka Client 混合日志，直接筛选分区吊销、`max.poll.interval.ms` 超期与位移提交失败三类关键事件 [[10]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java) [[12]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CommitFailedException.java)：
+第二组快照采自故障现场消费者容器 `billing-07` 的应用与 Kafka Client 混合日志，直接筛选分区吊销、`max.poll.interval.ms` 超期与位移提交失败三类关键事件 [[3]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java) [[5]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CommitFailedException.java)：
 
 ```text
 $ grep -E 'Revoking|max.poll.interval.ms|CommitFailedException' /var/log/billing-enrich.log | tail -n 4
@@ -43,7 +43,7 @@ INFO  (Re-)joining group billing-enrich (protocol=eager)
 
 这四行日志按严格的时间因果顺序记录了一次典型活锁循环的完整解剖图：第一行 `WARN` 由 Kafka 客户端的协调模块打印，明确定性 `billing-07` 单批处理 500 条记录耗时 356980 ms，超过了 300000 ms 的最大轮询间隔上限；第二行 `ERROR` 发生在主线程终于跑完这 500 条业务逻辑、尝试同步提交偏移量 `commitSync()` 之时，Coordinator 因为该成员早已被踢出且消费组已经切入更高代际（Generation 递增），直接返回 `ILLEGAL_GENERATION` 错误，客户端随即抛出 `CommitFailedException`，导致这耗时近 6 分钟的 500 条计算成果在位移层面全部作废；第三行 `INFO` 表明客户端触发 `onPartitionsRevoked` 回调，吊销原本持有的两个分区 `billing-events-14` 与 `billing-events-15`；第四行 `INFO` 则显示该成员按照 `protocol=eager` 重新发起 `JoinGroup` 申请回归消费组——而这次回归又会立刻把另外 23 个成员拖入新一轮全组重平衡。
 
-第三组快照采自负责承载该主题主分片与 GroupCoordinator 角色的 Kafka Broker 宿主机，利用 `iostat -xz` 检查底层 NVMe 盘的真实读写排队与饱和度 [[15]](https://man7.org/linux/man-pages/man1/iostat.1.html)：
+第三组快照采自负责承载该主题主分片与 GroupCoordinator 角色的 Kafka Broker 宿主机，利用 `iostat -xz` 检查底层 NVMe 盘的真实读写排队与饱和度 [[6]](https://man7.org/linux/man-pages/man1/iostat.1.html)：
 
 ```text
 $ iostat -xz 1 2 | grep -E 'Device|nvme0n1' | tail -n 2
@@ -126,7 +126,7 @@ ssh 10.28.4.12 'iostat -xz 1 2' > "$OUT/broker02_iostat.log" 2>&1
 
 ### 第 1 步（T+2 min）：定量证伪 RH-1（Broker 磁盘 I/O 与服务端请求瓶颈）
 
-排障的第一刀先切在客户端与服务端之间，回答一个是非题：消费者消费慢，究竟是 Broker 发不出数据，还是消费者自身吞不下数据？除了前述已在 Broker 2 上采集到的 `iostat -xz`（`r/s=42.0`、`w/s=980.0`、`r_await=0.42 ms`、`w_await=0.85 ms`、`aqu-sz=0.31`、`%util=9.4%`），值班工程师还应同步交叉核验 Broker 的请求处理时间指标与网络池空闲度 [[3]](https://kafka.apache.org/documentation/#monitoring)：
+排障的第一刀先切在客户端与服务端之间，回答一个是非题：消费者消费慢，究竟是 Broker 发不出数据，还是消费者自身吞不下数据？除了前述已在 Broker 2 上采集到的 `iostat -xz`（`r/s=42.0`、`w/s=980.0`、`r_await=0.42 ms`、`w_await=0.85 ms`、`aqu-sz=0.31`、`%util=9.4%`），值班工程师还应同步交叉核验 Broker 的请求处理时间指标与网络池空闲度 [[10]](https://kafka.apache.org/documentation/#monitoring)：
 
 ```bash
 # 在 Broker (10.28.4.12) 查询 Produce 与 FetchConsumer 请求端到端 P99 及网络线程空闲率
@@ -212,10 +212,10 @@ awk 'NR>1 && $6 ~ /^[0-9]+$/ {sum+=$6; n++; if($6>max) max=$6; if(min==""||$6<mi
 
 在早期的 Kafka 0.10.0 之前，消费者的心跳发送与消息拉取耦合在同一条主线程里，只有在调用 `poll()` 时客户端才会顺便向 Coordinator 发送心跳。这种设计带来一个两难窘境：如果业务单批处理需要 60 秒，用户不得不把 `session.timeout.ms` 也调大到 60 秒以上，导致一旦某个消费者真的断电宕机，Coordinator 要足足等上一分多钟才能察觉并接管分区。
 
-为了打破这个耦合，Apache Kafka 在 0.10.1 引入了极具里程碑意义的 KIP-62 [[5]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-62%3A+Allow+consumer+to+send+heartbeats+from+a+background+thread)，将消费者活性拆分成两套互不干扰的检测机制 [[1]](https://kafka.apache.org/documentation/#consumerconfigs) [[10]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java)：
+为了打破这个耦合，Apache Kafka 在 0.10.1 引入了极具里程碑意义的 KIP-62 [[2]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-62%3A+Allow+consumer+to+send+heartbeats+from+a+background+thread)，将消费者活性拆分成两套互不干扰的检测机制 [[1]](https://kafka.apache.org/documentation/#consumerconfigs) [[3]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java)：
 
 1. **进程存活时钟（`session.timeout.ms` + `heartbeat.interval.ms`）**：由客户端内部独立的后台守护线程 `HeartbeatThread` 驱动。只要 JVM 进程还在、网络通畅，后台线程就会每隔 `heartbeat.interval.ms`（默认 3000 ms）向 GroupCoordinator 发送一次 `Heartbeat` 请求；如果 Coordinator 在 `session.timeout.ms`（默认 45000 ms，部分旧版为 10000 ms）内收不到任何心跳，就判定该成员进程已死或失联，立即将其剔除。
-2. **业务消费进度时钟（`max.poll.interval.ms`）**：专门用来防止「进程还活着，但业务主线程已经死锁或无限阻塞、占着分区不干活」的活死人（Livelock / Zombie Consumer）状态。客户端源码 `AbstractCoordinator.HeartbeatThread` 在每次后台循环中，除了发心跳，还会严格检查距离应用主线程上一次调用 `poll()` 是否已经超过了 `max.poll.interval.ms`（默认 300000 ms，即 5 分钟）[[10]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java)。一旦超期，后台心跳线程不再替主线程打掩护，而是主动向 Coordinator 发送一条 `LeaveGroup` 请求（原因标注为 `exceeded max.poll.interval.ms`），主动放弃成员资格并停止继续续租。
+2. **业务消费进度时钟（`max.poll.interval.ms`）**：专门用来防止「进程还活着，但业务主线程已经死锁或无限阻塞、占着分区不干活」的活死人（Livelock / Zombie Consumer）状态。客户端源码 `AbstractCoordinator.HeartbeatThread` 在每次后台循环中，除了发心跳，还会严格检查距离应用主线程上一次调用 `poll()` 是否已经超过了 `max.poll.interval.ms`（默认 300000 ms，即 5 分钟）[[3]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java)。一旦超期，后台心跳线程不再替主线程打掩护，而是主动向 Coordinator 发送一条 `LeaveGroup` 请求（原因标注为 `exceeded max.poll.interval.ms`），主动放弃成员资格并停止继续续租。
 
 这套设计本身是极其正确的分布式防活死人机制，却在生产排障中制造了一个极其隐蔽的认知盲区：在 `0` 到 `300` 秒的漫长等待窗口内，心跳线程持续汇报绿色健康，Pod 探针全绿，CPU 仅 22%，监控面板风平浪静；可就在第 300.001 秒那个瞬间，后台心跳线程亲手按下弹射按钮，把主线程正在辛辛苦苦处理到第 420 条消息的 `billing-07` 踢出了消费组。
 
@@ -223,18 +223,18 @@ awk 'NR>1 && $6 ~ /^[0-9]+$/ {sum+=$6; n++; if($6>max) max=$6; if(min==""||$6<mi
 
 ### Eager 协议的全局停顿与 CommitFailedException 重放死循环
 
-单节点 `billing-07` 在第 300 秒被踢出，如果只是把 `billing-events-14` 和 `billing-events-15` 悄悄转交给另一台空闲机器，全组吞吐最多损失 `2/48 ≈ 4.2%`。真正把局部超时放大为吞吐暴跌 85% 的放大器，是默认 `RangeAssignor`（Eager 协议）与同步提交的共振 [[4]](https://kafka.apache.org/protocol.html) [[11]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/ConsumerCoordinator.java)：
+单节点 `billing-07` 在第 300 秒被踢出，如果只是把 `billing-events-14` 和 `billing-events-15` 悄悄转交给另一台空闲机器，全组吞吐最多损失 `2/48 ≈ 4.2%`。真正把局部超时放大为吞吐暴跌 85% 的放大器，是默认 `RangeAssignor`（Eager 协议）与同步提交的共振 [[11]](https://kafka.apache.org/protocol.html) [[9]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/ConsumerCoordinator.java)：
 
 1. **广播震荡（`REBALANCE_IN_PROGRESS`）**：Coordinator 收到 `billing-07` 的 `LeaveGroup` 后切入 `PreparingRebalance`，并在回复其余 23 个成员的 `Heartbeat` 中附带 `REBALANCE_IN_PROGRESS`。
 2. **全员交权（Stop-the-World Revocation）**：其余 23 个健康成员在下次 `poll()` 触发 `onPartitionsRevoked()`，无条件吊销全部 46 个分区并发起 `JoinGroup` 等待全员到齐，期间全组有效消费归零。
 3. **重排下发（`CompletingRebalance` -> `SyncGroup`）**：Group Leader 按 `range` 重算全部分区归属并通过 `SyncGroup` 下发，Group Generation 从 $`G`$ 递增至 $`G+1`$。
-4. **作废重放与链式传染**：57 秒后（总耗时 356.98 秒），`billing-07` 主线程跑完 500 条风控 RPC 并携带旧代际 $`G`$ 调用 `commitSync()`；Coordinator 因代际不符返回 `ILLEGAL_GENERATION`，客户端抛出 `CommitFailedException` [[12]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CommitFailedException.java)。已处理的 500 条记录位移作废，`billing-07` 按 Eager 重新 `JoinGroup` 再拖全组进 $`G+2`$ 停顿，接盘成员则从旧位移重放这 500 条并再次超期。
+4. **作废重放与链式传染**：57 秒后（总耗时 356.98 秒），`billing-07` 主线程跑完 500 条风控 RPC 并携带旧代际 $`G`$ 调用 `commitSync()`；Coordinator 因代际不符返回 `ILLEGAL_GENERATION`，客户端抛出 `CommitFailedException` [[5]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CommitFailedException.java)。已处理的 500 条记录位移作废，`billing-07` 按 Eager 重新 `JoinGroup` 再拖全组进 $`G+2`$ 停顿，接盘成员则从旧位移重放这 500 条并再次超期。
 
 ![Consumer Group 状态机在 Stable 与 PreparingRebalance 间陷入每小时 19 轮震荡](assets/12-kafka-rebalance-lag-storm/fig-04.svg)
 
 ### 协议代际演进对照：Eager、KIP-429、KIP-345 与 KIP-848
 
-为了看清为什么同样面对单节点抖动，不同年代的 Kafka 协议表现截然不同，下面将四代核心机制的关键行为压缩在同一坐标系下对照 [[6]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-345%3A+Introduce+static+membership+protocol+to+reduce+consumer+rebalances) [[7]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) [[8]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol) [[13]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CooperativeStickyAssignor.java)：
+为了看清为什么同样面对单节点抖动，不同年代的 Kafka 协议表现截然不同，下面将四代核心机制的关键行为压缩在同一坐标系下对照 [[8]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-345%3A+Introduce+static+membership+protocol+to+reduce+consumer+rebalances) [[7]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) [[12]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol) [[13]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CooperativeStickyAssignor.java)：
 
 | 协议代际与配置 | 触发重平衡时的分区吊销范围 | 其余健康成员是否停消费 | 短时重启/发布行为 | 能否单独免疫 `max.poll.interval.ms` 击穿 |
 |---|---|---|---|---|
@@ -359,9 +359,9 @@ kubectl logs -l app=billing-enrich --since=10m --prefix=true 2>/dev/null | \
 从单次止血走向长期免疫，需分阶段落实四项治理 [[1]](https://kafka.apache.org/documentation/#consumerconfigs) [[14]](https://docs.confluent.io/platform/current/clients/consumer.html)：
 
 1. **收敛 `max.poll.records` 并给外部 RPC 设定硬超时预算**。默认的 `max.poll.records=500` 面向亚毫秒级纯内存消费；凡包含跨网络同步 RPC（风控、支付、特征查询），均须按 $`N_{\text{poll}} \le \lfloor T_{\text{max.poll}} / (3 \cdot T_{\text{rec,p99}}) \rfloor`$ 反向约束批量（本案取 50），并为外部 RPC 配置单次硬超时（如 200 ms）与熔断降级，确保最坏批次耗时永不越界。
-2. **两阶段滚切 `CooperativeStickyAssignor`（KIP-429）并叠加静态成员（KIP-345），规划演进至 KIP-848**。非高峰期执行两阶段发布：首轮配置 `[RangeAssignor, CooperativeStickyAssignor]`，全员 `Stable` 后次轮仅留 `CooperativeStickyAssignor` [[7]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) [[13]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CooperativeStickyAssignor.java)。对 StatefulSet 消费者绑定固定 `group.instance.id` 并将 `session.timeout.ms` 设为略大于单 Pod 重启耗时（如 45000 ms），消除常规发版重平衡 [[6]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-345%3A+Introduce+static+membership+protocol+to+reduce+consumer+rebalances)。在升级至 Apache Kafka 4.0+ 时优先验证并切换至 KIP-848（`group.protocol=consumer`），彻底拆除客户端全局同步屏障 [[8]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol)。
-3. **架构级解耦：异步有界工作池叠加 `pause()` / `resume()` 背压**。对于耗时波动剧烈的重 I/O 业务，应把慢调用彻底移出 poll 主线程 [[9]](https://kafka.apache.org/39/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)：主线程仅负责拉取并按分区投递至有界工作池；单分区队列触及高水位时调用 `consumer.pause(Collections.singleton(tp))` 暂停拉取，同时保持空 `poll()` 持续刷新存活时钟；待工作池按分区严格保序完成后由主线程提交连续最大偏移量，低水位时 `consumer.resume()` 恢复。严禁在无界池投递后盲目提前提交位移导致重启丢消息。
-4. **可观测性前置：让重平衡速率与 poll 间隔占比跑在 Lag 告警前面**。在 JMX / Prometheus 链路补齐三条前置预警 [[3]](https://kafka.apache.org/documentation/#monitoring) [[14]](https://docs.confluent.io/platform/current/clients/consumer.html)：
+2. **两阶段滚切 `CooperativeStickyAssignor`（KIP-429）并叠加静态成员（KIP-345），规划演进至 KIP-848**。非高峰期执行两阶段发布：首轮配置 `[RangeAssignor, CooperativeStickyAssignor]`，全员 `Stable` 后次轮仅留 `CooperativeStickyAssignor` [[7]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) [[13]](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CooperativeStickyAssignor.java)。对 StatefulSet 消费者绑定固定 `group.instance.id` 并将 `session.timeout.ms` 设为略大于单 Pod 重启耗时（如 45000 ms），消除常规发版重平衡 [[8]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-345%3A+Introduce+static+membership+protocol+to+reduce+consumer+rebalances)。在升级至 Apache Kafka 4.0+ 时优先验证并切换至 KIP-848（`group.protocol=consumer`），彻底拆除客户端全局同步屏障 [[12]](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol)。
+3. **架构级解耦：异步有界工作池叠加 `pause()` / `resume()` 背压**。对于耗时波动剧烈的重 I/O 业务，应把慢调用彻底移出 poll 主线程 [[15]](https://kafka.apache.org/39/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)：主线程仅负责拉取并按分区投递至有界工作池；单分区队列触及高水位时调用 `consumer.pause(Collections.singleton(tp))` 暂停拉取，同时保持空 `poll()` 持续刷新存活时钟；待工作池按分区严格保序完成后由主线程提交连续最大偏移量，低水位时 `consumer.resume()` 恢复。严禁在无界池投递后盲目提前提交位移导致重启丢消息。
+4. **可观测性前置：让重平衡速率与 poll 间隔占比跑在 Lag 告警前面**。在 JMX / Prometheus 链路补齐三条前置预警 [[10]](https://kafka.apache.org/documentation/#monitoring) [[14]](https://docs.confluent.io/platform/current/clients/consumer.html)：
 
 ```promql
 # 预警 1：消费组重平衡速率异常抬升（稳态非发布期每小时超过 2 次即触发 P2）
@@ -394,35 +394,35 @@ sum by (consumer_group) (
 
 ## 参考文献
 
-[1] Apache Kafka Documentation. Consumer Configs (`max.poll.interval.ms`, `max.poll.records`, `session.timeout.ms`, `heartbeat.interval.ms`, `partition.assignment.strategy`, `group.instance.id`). (https://kafka.apache.org/documentation/#consumerconfigs)
+[1] Apache Kafka Documentation. Consumer Configs (`max.poll.interval.ms`, `max.poll.records`, `session.timeout.ms`, `heartbeat.interval.ms`, `partition.assignment.strategy`, `group.instance.id`). [https://kafka.apache.org/documentation/#consumerconfigs](https://kafka.apache.org/documentation/#consumerconfigs)
 
-[2] Apache Kafka Documentation. Managing Consumer Groups (`kafka-consumer-groups.sh --describe --state`). (https://kafka.apache.org/documentation/#basic_ops_consumer_group)
+[2] Apache Kafka KIP-62. Allow consumer to send heartbeats from a background thread (`max.poll.interval.ms` vs `session.timeout.ms` decoupling). [https://cwiki.apache.org/confluence/display/KAFKA/KIP-62%3A+Allow+consumer+to+send+heartbeats+from+a+background+thread](https://cwiki.apache.org/confluence/display/KAFKA/KIP-62%3A+Allow+consumer+to+send+heartbeats+from+a+background+thread)
 
-[3] Apache Kafka Documentation. Monitoring (Broker RequestMetrics, SocketServer Idle Percent & Consumer Coordinator JMX Metrics). (https://kafka.apache.org/documentation/#monitoring)
+[3] Apache Kafka Source (`trunk`). `AbstractCoordinator.java` (HeartbeatThread poll timeout check and proactive `LeaveGroup`). [https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java)
 
-[4] Apache Kafka Protocol Guide. Group Membership Protocol (`JoinGroup`, `SyncGroup`, `Heartbeat`, `LeaveGroup`, `OffsetCommit`). (https://kafka.apache.org/protocol.html)
+[4] Apache Kafka Documentation. Managing Consumer Groups (`kafka-consumer-groups.sh --describe --state`). [https://kafka.apache.org/documentation/#basic_ops_consumer_group](https://kafka.apache.org/documentation/#basic_ops_consumer_group)
 
-[5] Apache Kafka KIP-62. Allow consumer to send heartbeats from a background thread (`max.poll.interval.ms` vs `session.timeout.ms` decoupling). (https://cwiki.apache.org/confluence/display/KAFKA/KIP-62%3A+Allow+consumer+to+send+heartbeats+from+a+background+thread)
+[5] Apache Kafka Source (`trunk`). `CommitFailedException.java` (Generation mismatch and revoked partition offset commit failure semantics). [https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CommitFailedException.java](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CommitFailedException.java)
 
-[6] Apache Kafka KIP-345. Introduce static membership protocol to reduce consumer rebalances (`group.instance.id`). (https://cwiki.apache.org/confluence/display/KAFKA/KIP-345%3A+Introduce+static+membership+protocol+to+reduce+consumer+rebalances)
+[6] Linux man-pages Project. `iostat(1)` — Report CPU statistics and I/O statistics for devices and partitions (`r_await`, `w_await`, `aqu-sz`, `%util`). [https://man7.org/linux/man-pages/man1/iostat.1.html](https://man7.org/linux/man-pages/man1/iostat.1.html)
 
-[7] Apache Kafka KIP-429. Kafka Consumer Incremental Rebalance Protocol (`CooperativeStickyAssignor`). (https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol)
+[7] Apache Kafka KIP-429. Kafka Consumer Incremental Rebalance Protocol (`CooperativeStickyAssignor`). [https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol)
 
-[8] Apache Kafka KIP-848. The Next Generation of the Consumer Rebalance Protocol (Server-side Assignment & Eliminating Global Sync Barriers). (https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol)
+[8] Apache Kafka KIP-345. Introduce static membership protocol to reduce consumer rebalances (`group.instance.id`). [https://cwiki.apache.org/confluence/display/KAFKA/KIP-345%3A+Introduce+static+membership+protocol+to+reduce+consumer+rebalances](https://cwiki.apache.org/confluence/display/KAFKA/KIP-345%3A+Introduce+static+membership+protocol+to+reduce+consumer+rebalances)
 
-[9] Apache Kafka 3.9 Javadoc. `KafkaConsumer` (Manual Offset Control, `pause()`/`resume()`, and Liveness Guarantees). (https://kafka.apache.org/39/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
+[9] Apache Kafka Source (`trunk`). `ConsumerCoordinator.java` (Eager vs Cooperative partition revocation and rebalance state machine). [https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/ConsumerCoordinator.java](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/ConsumerCoordinator.java)
 
-[10] Apache Kafka Source (`trunk`). `AbstractCoordinator.java` (HeartbeatThread poll timeout check and proactive `LeaveGroup`). (https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/AbstractCoordinator.java)
+[10] Apache Kafka Documentation. Monitoring (Broker RequestMetrics, SocketServer Idle Percent & Consumer Coordinator JMX Metrics). [https://kafka.apache.org/documentation/#monitoring](https://kafka.apache.org/documentation/#monitoring)
 
-[11] Apache Kafka Source (`trunk`). `ConsumerCoordinator.java` (Eager vs Cooperative partition revocation and rebalance state machine). (https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/internals/ConsumerCoordinator.java)
+[11] Apache Kafka Protocol Guide. Group Membership Protocol (`JoinGroup`, `SyncGroup`, `Heartbeat`, `LeaveGroup`, `OffsetCommit`). [https://kafka.apache.org/protocol.html](https://kafka.apache.org/protocol.html)
 
-[12] Apache Kafka Source (`trunk`). `CommitFailedException.java` (Generation mismatch and revoked partition offset commit failure semantics). (https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CommitFailedException.java)
+[12] Apache Kafka KIP-848. The Next Generation of the Consumer Rebalance Protocol (Server-side Assignment & Eliminating Global Sync Barriers). [https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol)
 
-[13] Apache Kafka Source (`trunk`). `CooperativeStickyAssignor.java` (Incremental cooperative sticky partition assignment). (https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CooperativeStickyAssignor.java)
+[13] Apache Kafka Source (`trunk`). `CooperativeStickyAssignor.java` (Incremental cooperative sticky partition assignment). [https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CooperativeStickyAssignor.java](https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/clients/consumer/CooperativeStickyAssignor.java)
 
-[14] Confluent Platform Documentation. Kafka Consumer Configuration, Group Management, and Rebalance Tuning. (https://docs.confluent.io/platform/current/clients/consumer.html)
+[14] Confluent Platform Documentation. Kafka Consumer Configuration, Group Management, and Rebalance Tuning. [https://docs.confluent.io/platform/current/clients/consumer.html](https://docs.confluent.io/platform/current/clients/consumer.html)
 
-[15] Linux man-pages Project. `iostat(1)` — Report CPU statistics and I/O statistics for devices and partitions (`r_await`, `w_await`, `aqu-sz`, `%util`). (https://man7.org/linux/man-pages/man1/iostat.1.html)
+[15] Apache Kafka 3.9 Javadoc. `KafkaConsumer` (Manual Offset Control, `pause()`/`resume()`, and Liveness Guarantees). [https://kafka.apache.org/39/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html](https://kafka.apache.org/39/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
 
 ---
 

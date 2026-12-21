@@ -73,7 +73,7 @@ class TestCheckBookDbg(unittest.TestCase):
             "https://zyaochen.github.io/reliability-verification/01-b/ 。\n"
             f"{extra_body}\n"
             "## 参考文献\n\n"
-            "[1] Linux cgroups v2 doc (https://example.org/r1)\n\n"
+            "[1] Linux cgroups v2 doc [https://example.org/r1](https://example.org/r1)\n\n"
             "---\n\n[目录](./README.md)\n"
         )
 
@@ -113,6 +113,35 @@ class TestCheckBookDbg(unittest.TestCase):
         )
         errs, _ = cb.check_article(p)
         self.assertTrue(any("unique cross-book links" in e for e in errs), errs)
+
+    def test_reference_format_blank_line_and_order(self):
+        p = self.book / "01-sample.md"
+        p.write_text(
+            self._valid_article().replace(
+                "[https://example.org/r1](https://example.org/r1)",
+                "(https://example.org/r1)",
+            ),
+            encoding="utf-8",
+        )
+        errs, _ = cb.check_article(p)
+        self.assertTrue(any("must end with [url](url)" in e for e in errs), errs)
+
+        two = (
+            self._valid_article()
+            .replace(
+                "[[1]](https://example.org/r1)",
+                "[[2]](https://example.org/r2) [[1]](https://example.org/r1)",
+            )
+            .replace(
+                "[1] Linux cgroups v2 doc [https://example.org/r1](https://example.org/r1)\n\n",
+                "[1] Linux cgroups v2 doc [https://example.org/r1](https://example.org/r1)\n"
+                "[2] PSI doc [https://example.org/r2](https://example.org/r2)\n\n",
+            )
+        )
+        p.write_text(two, encoding="utf-8")
+        errs, _ = cb.check_article(p)
+        self.assertTrue(any("lacks blank line" in e for e in errs), errs)
+        self.assertTrue(any("order of first appearance" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

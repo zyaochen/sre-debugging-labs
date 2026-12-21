@@ -40,7 +40,7 @@ ecc.errors.uncorrected.volatile.total, remapped_rows.pending, remapped_rows.fail
 
 三个逗号分隔的整数把这块 GPU 当前的物理健康状态刻画得一清二楚：自上次 GPU 复位或节点重启以来，5 号卡累计发生了 3 次未纠正的易失性 ECC 错误（`ecc.errors.uncorrected.volatile.total = 3`），说明损坏的物理存储行在短时间内被连续读取并触发多次 DBE；`remapped_rows.pending = 1` 证实硬件行重映射表已经记录了坏行待替换标记，但因为当前仍有训练进程占用且尚未执行 GPU Reset，这块坏行在当下仍然暴露在显存地址空间中；`remapped_rows.failure = 0` 则是一个相对正面的维修信号，表明该卡 HBM Bank 内部的硬件冗余备用行（Spare Rows）尚未耗尽，复位后仍有机会通过行重映射屏蔽坏区并重新通过诊断，而不必立刻判定为彻底报废（但若后续复位失败或持续爆发新的 DBE，仍需进入 RMA 流程）[[2]](https://docs.nvidia.com/deploy/a100-gpu-mem-error-mgmt/index.html)。
 
-第三组快照采自训练侧在集合通信栅栏前留存的分卡梯度诊断输出，用于将硬件异常与分布式张量污染直接挂钩 [[7]](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html) [[9]](https://pytorch.org/docs/stable/distributed.html)：
+第三组快照采自训练侧在集合通信栅栏前留存的分卡梯度诊断输出，用于将硬件异常与分布式张量污染直接挂钩 [[4]](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html) [[5]](https://pytorch.org/docs/stable/distributed.html)：
 
 ```text
 $ python3 tools/check_rank_grads.py --step 4000 --pre-allreduce
@@ -58,8 +58,8 @@ post-allreduce NaN ranks:   512/512 (IEEE-754 NaN propagation in 1 collective)
 在大模型预训练值班实战中，Loss 突现 `NaN` 几乎是算法工程师最熟悉也最容易形成条件反射的故障症状。然而正因为过去大量 `NaN` 事故确实源自学习率过大、Attention Logits 溢出或脏语料，本次现场同时叠加了三条极具迷惑性的干扰假线索（Red Herrings），极易把排障团队带进耗时数小时的调参死胡同。
 
 - **干扰假线索一（RH-1）：学习率调度异常或数据集中混入坏样本导致梯度爆炸**。第 4000 步常处于 Warmup 结束后的峰值学习率附近或新数据分片切换点，看到 Loss 从 2.062 骤变 `NaN`，研发的第一直觉往往是怀疑畸形样本引发梯度爆炸，进而盲目回滚检查点、砍半学习率或跳过分片重跑。但快照 [3] 证实 AllReduce 前其余 511 个 Rank 的梯度范数稳定落在 0.41 至 0.44 之间，毫无抬升前兆；且把第 4000 步的同一微批次放到健康 GPU 上做确定性回放，前向 Loss 与反向梯度 100% 有限无溢出。调小学习率不会修复硬件坏行，只会在下一次命中同一显存区域时再次炸毁训练。
-- **干扰假线索二（RH-2）：若发生 GPU 硬件错误，进程应当立刻崩溃退出**。运维日常习惯了 `Xid 79`（掉卡）、`Xid 31`（显存页越界触发 `SIGSEGV`）或 `Xid 94`（受控 ECC 错误中止上下文）带来的进程退出，因此看到 `exit_code=none` 且 512 个进程仍在高功耗运行时，极易划掉硬件嫌疑。实际上，在 CUDA 异步执行模型中，部分区域的 HBM DBE（Xid 48/95）以及不受 ECC 覆盖的计算单元静默位翻转（SDC）不会强制向宿主进程投递 `SIGKILL` [[8]](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html) [[12]](https://arxiv.org/abs/2407.21783) [[13]](https://arxiv.org/abs/2102.11245)，而是向 BF16/FP32 寄存器注入 `Inf`/`NaN` 并继续推进训练循环，演变为持续空烧。
-- **干扰假线索三（RH-3）：512 个 Rank 全部报 `NaN` 制造的「全局一致性」错觉**。人类直觉倾向于「对称现象必有对称原因」：看到 64 台节点同时在 `step=4000` 打印 `loss=NaN, grad_norm=NaN`，便默认问题出在全局优化器、超参或公共数据管线上。这种偏见忽略了同步数据并行的拓扑本质：AllReduce 在单步内把全部 512 张卡耦合在同一个浮点加法规约域里，将单卡局部损坏瞬间放大 512 倍，抹平了毒源与 511 个受害者在应用日志中的表面差异 [[7]](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html) [[16]](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html)。
+- **干扰假线索二（RH-2）：若发生 GPU 硬件错误，进程应当立刻崩溃退出**。运维日常习惯了 `Xid 79`（掉卡）、`Xid 31`（显存页越界触发 `SIGSEGV`）或 `Xid 94`（受控 ECC 错误中止上下文）带来的进程退出，因此看到 `exit_code=none` 且 512 个进程仍在高功耗运行时，极易划掉硬件嫌疑。实际上，在 CUDA 异步执行模型中，部分区域的 HBM DBE（Xid 48/95）以及不受 ECC 覆盖的计算单元静默位翻转（SDC）不会强制向宿主进程投递 `SIGKILL` [[6]](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html) [[7]](https://arxiv.org/abs/2407.21783) [[8]](https://arxiv.org/abs/2102.11245)，而是向 BF16/FP32 寄存器注入 `Inf`/`NaN` 并继续推进训练循环，演变为持续空烧。
+- **干扰假线索三（RH-3）：512 个 Rank 全部报 `NaN` 制造的「全局一致性」错觉**。人类直觉倾向于「对称现象必有对称原因」：看到 64 台节点同时在 `step=4000` 打印 `loss=NaN, grad_norm=NaN`，便默认问题出在全局优化器、超参或公共数据管线上。这种偏见忽略了同步数据并行的拓扑本质：AllReduce 在单步内把全部 512 张卡耦合在同一个浮点加法规约域里，将单卡局部损坏瞬间放大 512 倍，抹平了毒源与 511 个受害者在应用日志中的表面差异 [[4]](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html) [[9]](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html)。
 
 ## 1 分钟止血与现场保全
 
@@ -138,7 +138,7 @@ ssh gpu-040 'nvidia-smi -i 5 --query-gpu=remapped_rows.pending,remapped_rows.fai
 ssh gpu-040 'sudo dcgmi diag -r 3 -i 5'
 ```
 
-只有当复位后确认 `remapped_rows.pending = 0`、`remapped_rows.failure = 0`、`ecc.errors.uncorrected.volatile.total = 0` 且 `dcgmi diag -r 3` 全部项通过 [[5]](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html)，这台节点才允许解除污点重新回池；在生产严苛集群中，如果同一张卡在短周期内多次新增 DBE 或累计重映射行数接近预警线，标准策略是直接移交硬件 RMA，不赌概率。
+只有当复位后确认 `remapped_rows.pending = 0`、`remapped_rows.failure = 0`、`ecc.errors.uncorrected.volatile.total = 0` 且 `dcgmi diag -r 3` 全部项通过 [[10]](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html)，这台节点才允许解除污点重新回池；在生产严苛集群中，如果同一张卡在短周期内多次新增 DBE 或累计重映射行数接近预警线，标准策略是直接移交硬件 RMA，不赌概率。
 
 ## 假线索证伪与假设树排除
 
@@ -215,7 +215,7 @@ index, pci.bus_id, ecc.errors.uncorrected.volatile.total, ecc.errors.uncorrected
 
 这就是生产排障必须清晰划分的两种硬件位翻转边界：
 1. **有迹可循的存储介质 DBE**：发生在 HBM 显存、L2 Cache 或受 ECC 保护的寄存器堆中。由于受 SECDED 编码监控，双比特翻转必然被硬件校验电路捕捉，留下 `Xid 48/94/95` 内核日志与 `nvidia-smi` 非零的 `ecc.errors.uncorrected` 计数（即本案 `gpu-040` 5 号卡）。
-2. **无声无息的计算逻辑 SDC**：发生在 FP32 ALU、BF16 Tensor Core 脉动阵列、指令发射管线或无奇偶校验的组合逻辑门中（类似 Google 在《Cores that Don't Count》中披露的「水银核心」Mercurial Cores 与 Meta 在大规模集群中发现的算力芯片静默腐败）[[13]](https://arxiv.org/abs/2102.11245) [[14]](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s01-hochschild.pdf)。这类硬件故障既不触发 Xid，也不增加 ECC 计数器，只能通过「确定性算子交叉比对」（在嫌疑卡与黄金健康卡上重复执行相同的固定种子矩阵乘法 `C = A @ B` 与归约操作，逐位比对 SHA-256 哈希）或运行 `dcgmi diag -r 3` / `-r 4`（包含 EUD 扩展单元诊断与高频矩阵应力测试）来抓现行 [[5]](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html)。
+2. **无声无息的计算逻辑 SDC**：发生在 FP32 ALU、BF16 Tensor Core 脉动阵列、指令发射管线或无奇偶校验的组合逻辑门中（类似 Google 在《Cores that Don't Count》中披露的「水银核心」Mercurial Cores 与 Meta 在大规模集群中发现的算力芯片静默腐败）[[8]](https://arxiv.org/abs/2102.11245) [[11]](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s01-hochschild.pdf)。这类硬件故障既不触发 Xid，也不增加 ECC 计数器，只能通过「确定性算子交叉比对」（在嫌疑卡与黄金健康卡上重复执行相同的固定种子矩阵乘法 `C = A @ B` 与归约操作，逐位比对 SHA-256 哈希）或运行 `dcgmi diag -r 3` / `-r 4`（包含 EUD 扩展单元诊断与高频矩阵应力测试）来抓现行 [[10]](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html)。
 
 在对 `gpu-040` 5 号卡执行 GPU Reset 激活行重映射之后，紧接着运行 `dcgmi diag -r 3 -i 5` 与确定性 GEMM 哈希校验，就可以精确裁定该卡在屏蔽损坏 HBM 行之后是否恢复了算术确定性：若行重映射成功且确定性矩阵压测全绿，则根因纯属单条 HBM 物理行老化击穿；若复位后矩阵比对仍出现位偏差，则说明芯片供电或计算逻辑已存在不可逆损伤，必须立刻下架送修。
 
@@ -245,19 +245,19 @@ $$
 
 结合上述硬件行为，就能完整解释为什么 `pretrain-120b` 在 `05:19:29Z` 爆发 `Xid 48` 与 `Xid 95` 后，到 `05:19:33Z` 依然保持 `exit_code=none` 并继续空烧。
 
-首先，在 CUDA 异步执行模型下，宿主 CPU 线程向 GPU Stream 发射算子后便继续前进，并不会在每个 Kernel 后面都做同步错误检查；某些驱动与内核组合下，非致命或竞态窗口内发生的 DBE（以及无日志的计算单元 SDC）在硬件向数据通路吐出受损位串时，并不会立刻向宿主 Linux 进程发送 `SIGKILL` [[8]](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html)。哪怕底层流进入了错误态或部分内核读取到被破坏的显存字，如果训练框架没有在 Python 侧启用严格同步检查、或该错误被吞入非核心异步回调，外层主循环仍会把受损梯度张量推入 NCCL AllReduce。
+首先，在 CUDA 异步执行模型下，宿主 CPU 线程向 GPU Stream 发射算子后便继续前进，并不会在每个 Kernel 后面都做同步错误检查；某些驱动与内核组合下，非致命或竞态窗口内发生的 DBE（以及无日志的计算单元 SDC）在硬件向数据通路吐出受损位串时，并不会立刻向宿主 Linux 进程发送 `SIGKILL` [[6]](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html)。哪怕底层流进入了错误态或部分内核读取到被破坏的显存字，如果训练框架没有在 Python 侧启用严格同步检查、或该错误被吞入非核心异步回调，外层主循环仍会把受损梯度张量推入 NCCL AllReduce。
 
-其次，大语言模型预训练普遍采用 BF16（bfloat16）混合精度训练，这在客观上削弱了传统 FP16 时代无意间形成的一道「被动防线」 [[10]](https://pytorch.org/docs/stable/amp.html)。对比两种 16 位浮点的位布局：
-- **FP16**（1 位符号 + 5 位指数 + 10 位尾数）：动态范围极窄（最大有限数仅 65,504），日常梯度极易下溢或上溢，因此必须搭配 PyTorch `torch.amp.GradScaler` 动态缩放 Loss；而 `GradScaler.step()` 在每次更新参数前都会强制扫描所有梯度张量，一旦发现任意 `Inf` 或 `NaN`，就会自动跳过本次 `optimizer.step()` 并把 `scale` 减半 [[10]](https://pytorch.org/docs/stable/amp.html)。
+其次，大语言模型预训练普遍采用 BF16（bfloat16）混合精度训练，这在客观上削弱了传统 FP16 时代无意间形成的一道「被动防线」 [[12]](https://pytorch.org/docs/stable/amp.html)。对比两种 16 位浮点的位布局：
+- **FP16**（1 位符号 + 5 位指数 + 10 位尾数）：动态范围极窄（最大有限数仅 65,504），日常梯度极易下溢或上溢，因此必须搭配 PyTorch `torch.amp.GradScaler` 动态缩放 Loss；而 `GradScaler.step()` 在每次更新参数前都会强制扫描所有梯度张量，一旦发现任意 `Inf` 或 `NaN`，就会自动跳过本次 `optimizer.step()` 并把 `scale` 减半 [[12]](https://pytorch.org/docs/stable/amp.html)。
 - **BF16**（1 位符号 + 8 位指数 + 7 位尾数）：其 8 位指数域与 FP32 完全一致（动态范围约 $`10^{-38}`$ 至 $`3.4 \times 10^{38}`$），因此绝大多数现代 100B+ 大模型预训练直接关闭了 `GradScaler` 以省去扫描开销。
 
-关闭 `GradScaler` 的隐蔽副作用就在第 4000 步暴露无遗：当 HBM 双比特翻转恰好击中某个梯度或激活张量元素的 8 位指数域（例如将原本代表 $`0.25`$ 的指数位模式 `01111101` 中的两个 `0` 同时翻转为 `1`，直接打穿为全 `1` 指数 `11111111`）时，在 IEEE-754 编码规范下，指数全 `1` 且尾数全 `0` 即为 $`\pm\infty`$（`Inf`），指数全 `1` 且尾数非 `0` 即为 `NaN` [[16]](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html)。由于没有 `GradScaler` 拦截，也没有自定义的通信前有限性门控，这个由双比特翻转凭空制造出来的 `Inf` 就这样畅通无阻地走进了第 4000 步的 NCCL AllReduce。
+关闭 `GradScaler` 的隐蔽副作用就在第 4000 步暴露无遗：当 HBM 双比特翻转恰好击中某个梯度或激活张量元素的 8 位指数域（例如将原本代表 $`0.25`$ 的指数位模式 `01111101` 中的两个 `0` 同时翻转为 `1`，直接打穿为全 `1` 指数 `11111111`）时，在 IEEE-754 编码规范下，指数全 `1` 且尾数全 `0` 即为 $`\pm\infty`$（`Inf`），指数全 `1` 且尾数非 `0` 即为 `NaN` [[9]](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html)。由于没有 `GradScaler` 拦截，也没有自定义的通信前有限性门控，这个由双比特翻转凭空制造出来的 `Inf` 就这样畅通无阻地走进了第 4000 步的 NCCL AllReduce。
 
 ![第 4000 步死亡四秒时序：从 HBM 双比特翻转到全局 NaN 空烧](assets/18-gpu-xid-ecc-silent-nan/fig-04.svg)
 
 ### 跨层机理三：IEEE-754 吸收律与 AllReduce 的单步全域传染证明
 
-为什么 512 张卡里只有 1 张卡（Rank 317）出了 `inf`，经过仅仅 1 次集合通信后全部 512 张卡都变成了 `NaN`？答案藏在 IEEE-754 浮点运算代数与 Ring/Tree AllReduce 通信拓扑的乘法效应之中 [[7]](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html) [[16]](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html)。
+为什么 512 张卡里只有 1 张卡（Rank 317）出了 `inf`，经过仅仅 1 次集合通信后全部 512 张卡都变成了 `NaN`？答案藏在 IEEE-754 浮点运算代数与 Ring/Tree AllReduce 通信拓扑的乘法效应之中 [[4]](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html) [[9]](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html)。
 
 在 IEEE-754 标准中，`Inf` 与 `NaN` 遵循严格的传染吸收律（对于任意有限实数 $`x \in \mathbb{R}`$）：
 
@@ -265,7 +265,7 @@ $$
 \text{NaN} + x = \text{NaN}, \qquad \text{NaN} \times x = \text{NaN}, \qquad (+\infty) + (-\infty) = \text{NaN}, \qquad \infty \times 0 = \text{NaN}
 $$
 
-在数据并行梯度同步中，NCCL 执行 `AllReduce(SUM)`（或等价的平均规约）。以大规模集群最常用的 Ring AllReduce 为例，设全局参与卡数 $`N = 512`$，单个模型梯度张量总字节数为 $`S`$，算法将梯度等分为 $`N`$ 个切片（每片大小 $`S/N`$），整个集合通信分为两个连续半环阶段 [[7]](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)：
+在数据并行梯度同步中，NCCL 执行 `AllReduce(SUM)`（或等价的平均规约）。以大规模集群最常用的 Ring AllReduce 为例，设全局参与卡数 $`N = 512`$，单个模型梯度张量总字节数为 $`S`$，算法将梯度等分为 $`N`$ 个切片（每片大小 $`S/N`$），整个集合通信分为两个连续半环阶段 [[4]](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)：
 1. **Reduce-Scatter 阶段（$`N - 1`$ 跳）**：每个 Rank 沿逻辑环向下一跳发送切片并做逐元素加法规约。经过 $`511`$ 跳后，每个切片上都累加了全部 $`512`$ 个 Rank 在该坐标处的梯度分量。Rank 317 注入的 `Inf` 在与其余健康张量相加时保持 `Inf`（若遇到异号 `Inf` 或在后续梯度裁剪计算欧氏范数 $`\|g\|_2 = \sqrt{\sum g_i^2}`$、做归一化缩放 $`g / \|g\|_2 = \infty / \infty`$ 时，立刻按 IEEE-754 规则生成 `NaN`）。
 2. **AllGather 阶段（$`N - 1`$ 跳）**：每个 Rank 把自己汇总完毕的最终切片沿环广播给其余 $`511`$ 个 Rank。
 
@@ -323,7 +323,7 @@ $$
 W_{\text{burn,auto}} = \frac{512 \times 15}{3600} \approx 2.13\text{ GPU-小时}
 $$
 
-如果采用框架级「通信前隔离 + 跳过受损微批次或内存快照回滚」，连 $`T_{\text{rollback}}`$ 都能压缩一个数量级，从而直接抬升集群的有效训练时间占比（ETTR，Effective Training Time Ratio）[[12]](https://arxiv.org/abs/2407.21783) [[15]](https://arxiv.org/abs/2410.21680)。
+如果采用框架级「通信前隔离 + 跳过受损微批次或内存快照回滚」，连 $`T_{\text{rollback}}`$ 都能压缩一个数量级，从而直接抬升集群的有效训练时间占比（ETTR，Effective Training Time Ratio）[[7]](https://arxiv.org/abs/2407.21783) [[13]](https://arxiv.org/abs/2410.21680)。
 
 ### 解读 `fig-05.svg` 写实取证波形
 
@@ -362,7 +362,7 @@ pdsh -w gpu-[001-064] 'nvidia-smi --query-gpu=index,pci.bus_id,ecc.errors.uncorr
   | awk -F', ' '$3+0 > 0 || $5+0 > 0 || $6+0 > 0 || $4+0 > 100 {print}'
 ```
 
-第二段是训练框架侧的通信前单卡有限性拦截钩子（Pre-AllReduce Finite Guard）参考实现。它在执行开销高昂且具备传染性的全梯度 AllReduce 之前，仅通过一次 4 字节的轻量级整数 `all_gather` 交换各 Rank 的本地有限性掩码，一旦发现局部 `Inf`/`NaN`，立刻记录精确的故障 Rank、主机名与本地 GPU 索引并阻断梯度规约与优化器更新，从数学根源杜绝单卡污染 512 卡 [[9]](https://pytorch.org/docs/stable/distributed.html)：
+第二段是训练框架侧的通信前单卡有限性拦截钩子（Pre-AllReduce Finite Guard）参考实现。它在执行开销高昂且具备传染性的全梯度 AllReduce 之前，仅通过一次 4 字节的轻量级整数 `all_gather` 交换各 Rank 的本地有限性掩码，一旦发现局部 `Inf`/`NaN`，立刻记录精确的故障 Rank、主机名与本地 GPU 索引并阻断梯度规约与优化器更新，从数学根源杜绝单卡污染 512 卡 [[5]](https://pytorch.org/docs/stable/distributed.html)：
 
 ```python
 import os, socket, torch
@@ -396,10 +396,10 @@ def pre_allreduce_finite_guard(model: torch.nn.Module, step: int) -> bool:
 
 要让 512 卡乃至万卡训练集群对单卡 ECC 静默位翻转具备真正的工程免疫力，需要把硬件健康面、框架数值面与弹性调度面连成闭环。
 
-1. **DCGM 实时健康策略与自动节点污点驱逐（15 秒硬熔断）**。在每台 GPU 节点部署 DCGM 并实时监听 `DCGM_FI_DEV_XID_ERRORS`、`DCGM_FI_DEV_ECC_DBE_VOL_TOTAL`、`DCGM_FI_DEV_ROW_REMAP_PENDING` 与 `DCGM_FI_DEV_ROW_REMAP_FAILURE` [[4]](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/feature-overview.html) [[6]](https://docs.nvidia.com/datacenter/dcgm/latest/dcgm-api/dcgm-api-field-ids.html)。将 `Xid 48`（DBE）、`Xid 63`（页退休/行重映射登记）、`Xid 64`（行重映射失败）、`Xid 79`（GPU 掉总线）、`Xid 94`（受控 ECC）与 `Xid 95`（非受控 ECC）统一纳入熔断策略 [[1]](https://docs.nvidia.com/deploy/xid-errors/index.html)：一旦命中，节点健康代理在 5 秒内自动施加 `NoSchedule` 污点，弹性训练控制器在 15 秒内中止作业、送修隔离节点并换入热备节点从最新健康检查点续训。
-2. **训练框架前置有限性拦截、异步健康探针与按需异常追踪**。在主循环的 AllReduce 与 `optimizer.step()` 之前接入 `pre_allreduce_finite_guard`（可结合 `torch._foreach_norm` 降低内核启动开销），阻断传染并记录精确的 `culprit_rank` 与主机卡号；后台另起低开销异步线程轮询 NVML `nvmlDeviceGetMemoryErrorCounter` 与 `nvmlDeviceGetRemappedRows` 主动触发优雅退出。需要注意：PyTorch `torch.autograd.set_detect_anomaly(True)` 虽然能定位首次出现 `NaN` 的具体算子 [[11]](https://pytorch.org/docs/stable/autograd.html)，但会禁用异步融合并引入显著性能开销，只应用于单机隔离回放排错，不可在千卡生产训练中常驻开启。
-3. **针对无日志计算单元 SDC 的周期性金丝雀自检（Canary GEMM / Checksum）**。Xid 与 ECC 无法覆盖无校验保护的计算逻辑门，Google《Cores that Don't Count》[[14]](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s01-hochschild.pdf) 与 Meta《Silent Data Corruptions at Scale》[[13]](https://arxiv.org/abs/2102.11245) 均证实大规模芯片机群中存在千分之几量级的偶发算术失真。工程上应在作业启动前（Prolog）与检查点间隙对全部 GPU 执行 30 秒级确定性矩阵乘加与 Attention 校验集，只要单卡输出哈希偏离集群多数派，无需等待 Xid 报错即主动下线送检。
-4. **吸收 Meta Llama 3 万卡训练与大规模 ML 集群可靠性教训**。Meta《The Llama 3 Herd of Models》统计了 16,384 张 H100 连续 54 天预训练中的 419 次非计划中断，其中超过 78% 源自硬件故障，仅 GPU 与 HBM3 显存故障就分别占 30.1% 与 17.2%，且一起单卡静默数据损坏（SDC）曾耗费团队数周定位 [[12]](https://arxiv.org/abs/2407.21783)。Meta 另一项集群可靠性研究同样指出，随着并行度 $`N`$ 扩张，同步训练将单卡失效率串联放大，唯有把自动化故障探测、热备池、高频异步检查点与快速重启编排连成闭环，才能在万卡规模下将有效训练时间（ETTR）稳在 90% 以上 [[15]](https://arxiv.org/abs/2410.21680)。
+1. **DCGM 实时健康策略与自动节点污点驱逐（15 秒硬熔断）**。在每台 GPU 节点部署 DCGM 并实时监听 `DCGM_FI_DEV_XID_ERRORS`、`DCGM_FI_DEV_ECC_DBE_VOL_TOTAL`、`DCGM_FI_DEV_ROW_REMAP_PENDING` 与 `DCGM_FI_DEV_ROW_REMAP_FAILURE` [[14]](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/feature-overview.html) [[15]](https://docs.nvidia.com/datacenter/dcgm/latest/dcgm-api/dcgm-api-field-ids.html)。将 `Xid 48`（DBE）、`Xid 63`（页退休/行重映射登记）、`Xid 64`（行重映射失败）、`Xid 79`（GPU 掉总线）、`Xid 94`（受控 ECC）与 `Xid 95`（非受控 ECC）统一纳入熔断策略 [[1]](https://docs.nvidia.com/deploy/xid-errors/index.html)：一旦命中，节点健康代理在 5 秒内自动施加 `NoSchedule` 污点，弹性训练控制器在 15 秒内中止作业、送修隔离节点并换入热备节点从最新健康检查点续训。
+2. **训练框架前置有限性拦截、异步健康探针与按需异常追踪**。在主循环的 AllReduce 与 `optimizer.step()` 之前接入 `pre_allreduce_finite_guard`（可结合 `torch._foreach_norm` 降低内核启动开销），阻断传染并记录精确的 `culprit_rank` 与主机卡号；后台另起低开销异步线程轮询 NVML `nvmlDeviceGetMemoryErrorCounter` 与 `nvmlDeviceGetRemappedRows` 主动触发优雅退出。需要注意：PyTorch `torch.autograd.set_detect_anomaly(True)` 虽然能定位首次出现 `NaN` 的具体算子 [[16]](https://pytorch.org/docs/stable/autograd.html)，但会禁用异步融合并引入显著性能开销，只应用于单机隔离回放排错，不可在千卡生产训练中常驻开启。
+3. **针对无日志计算单元 SDC 的周期性金丝雀自检（Canary GEMM / Checksum）**。Xid 与 ECC 无法覆盖无校验保护的计算逻辑门，Google《Cores that Don't Count》[[11]](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s01-hochschild.pdf) 与 Meta《Silent Data Corruptions at Scale》[[8]](https://arxiv.org/abs/2102.11245) 均证实大规模芯片机群中存在千分之几量级的偶发算术失真。工程上应在作业启动前（Prolog）与检查点间隙对全部 GPU 执行 30 秒级确定性矩阵乘加与 Attention 校验集，只要单卡输出哈希偏离集群多数派，无需等待 Xid 报错即主动下线送检。
+4. **吸收 Meta Llama 3 万卡训练与大规模 ML 集群可靠性教训**。Meta《The Llama 3 Herd of Models》统计了 16,384 张 H100 连续 54 天预训练中的 419 次非计划中断，其中超过 78% 源自硬件故障，仅 GPU 与 HBM3 显存故障就分别占 30.1% 与 17.2%，且一起单卡静默数据损坏（SDC）曾耗费团队数周定位 [[7]](https://arxiv.org/abs/2407.21783)。Meta 另一项集群可靠性研究同样指出，随着并行度 $`N`$ 扩张，同步训练将单卡失效率串联放大，唯有把自动化故障探测、热备池、高频异步检查点与快速重启编排连成闭环，才能在万卡规模下将有效训练时间（ETTR）稳在 90% 以上 [[13]](https://arxiv.org/abs/2410.21680)。
 
 ### 跨书深度原理回链
 
@@ -413,37 +413,37 @@ def pre_allreduce_finite_guard(model: torch.nn.Module, step: int) -> bool:
 
 ## 参考文献
 
-[1] NVIDIA Documentation. XID Errors — GPU Hardware & Driver Error Catalog (Xid 48, 63, 64, 79, 94, 95). (https://docs.nvidia.com/deploy/xid-errors/index.html)
+[1] NVIDIA Documentation. XID Errors — GPU Hardware & Driver Error Catalog (Xid 48, 63, 64, 79, 94, 95). [https://docs.nvidia.com/deploy/xid-errors/index.html](https://docs.nvidia.com/deploy/xid-errors/index.html)
 
-[2] NVIDIA Documentation. NVIDIA A100 GPU Memory Error Management (Row Remapping, Error Containment, and ECC). (https://docs.nvidia.com/deploy/a100-gpu-mem-error-mgmt/index.html)
+[2] NVIDIA Documentation. NVIDIA A100 GPU Memory Error Management (Row Remapping, Error Containment, and ECC). [https://docs.nvidia.com/deploy/a100-gpu-mem-error-mgmt/index.html](https://docs.nvidia.com/deploy/a100-gpu-mem-error-mgmt/index.html)
 
-[3] NVIDIA Documentation. Dynamic Page Retirement for NVIDIA Data Center GPUs. (https://docs.nvidia.com/deploy/dynamic-page-retirement/index.html)
+[3] NVIDIA Documentation. Dynamic Page Retirement for NVIDIA Data Center GPUs. [https://docs.nvidia.com/deploy/dynamic-page-retirement/index.html](https://docs.nvidia.com/deploy/dynamic-page-retirement/index.html)
 
-[4] NVIDIA Documentation. Data Center GPU Manager (DCGM) User Guide — Feature Overview and Health Monitoring. (https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/feature-overview.html)
+[4] NVIDIA Documentation. NCCL User Guide — Collective Operations (Ring/Tree AllReduce Semantics). [https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)
 
-[5] NVIDIA Documentation. Data Center GPU Manager (DCGM) Diagnostics (`dcgmi diag` Levels 1–4 and Memory/EUD Validation). (https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html)
+[5] PyTorch Documentation. Distributed Communication Package (`torch.distributed` AllReduce and AllGather Collectives). [https://pytorch.org/docs/stable/distributed.html](https://pytorch.org/docs/stable/distributed.html)
 
-[6] NVIDIA Documentation. DCGM API Reference — Field Identifiers (ECC, Xid, and Remapped Rows Field IDs). (https://docs.nvidia.com/datacenter/dcgm/latest/dcgm-api/dcgm-api-field-ids.html)
+[6] NVIDIA Documentation. CUDA Runtime API — Data Types and Error Codes (`cudaErrorECCUncorrectable`). [https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html)
 
-[7] NVIDIA Documentation. NCCL User Guide — Collective Operations (Ring/Tree AllReduce Semantics). (https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)
+[7] Aaron Grattafiori et al., Meta AI (2024). The Llama 3 Herd of Models (16K H100 Failure Taxonomy, HBM3 Errors, and SDC Analysis). [https://arxiv.org/abs/2407.21783](https://arxiv.org/abs/2407.21783)
 
-[8] NVIDIA Documentation. CUDA Runtime API — Data Types and Error Codes (`cudaErrorECCUncorrectable`). (https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html)
+[8] Harish Dattatraya Dixit et al., Meta (2021). Silent Data Corruptions at Scale. [https://arxiv.org/abs/2102.11245](https://arxiv.org/abs/2102.11245)
 
-[9] PyTorch Documentation. Distributed Communication Package (`torch.distributed` AllReduce and AllGather Collectives). (https://pytorch.org/docs/stable/distributed.html)
+[9] David Goldberg (1991). What Every Computer Scientist Should Know About Floating-Point Arithmetic (IEEE 754 NaN/Inf Propagation). [https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html)
 
-[10] PyTorch Documentation. Automatic Mixed Precision Package (`torch.amp` and `GradScaler` Inf/NaN Handling). (https://pytorch.org/docs/stable/amp.html)
+[10] NVIDIA Documentation. Data Center GPU Manager (DCGM) Diagnostics (`dcgmi diag` Levels 1–4 and Memory/EUD Validation). [https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html)
 
-[11] PyTorch Documentation. Automatic Differentiation Package (`torch.autograd.set_detect_anomaly`). (https://pytorch.org/docs/stable/autograd.html)
+[11] Peter H. Hochschild et al., Google (HotOS 2021). Cores that Don't Count. [https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s01-hochschild.pdf](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s01-hochschild.pdf)
 
-[12] Aaron Grattafiori et al., Meta AI (2024). The Llama 3 Herd of Models (16K H100 Failure Taxonomy, HBM3 Errors, and SDC Analysis). (https://arxiv.org/abs/2407.21783)
+[12] PyTorch Documentation. Automatic Mixed Precision Package (`torch.amp` and `GradScaler` Inf/NaN Handling). [https://pytorch.org/docs/stable/amp.html](https://pytorch.org/docs/stable/amp.html)
 
-[13] Harish Dattatraya Dixit et al., Meta (2021). Silent Data Corruptions at Scale. (https://arxiv.org/abs/2102.11245)
+[13] Apostolos Kokolis et al., Meta (2024). Revisiting Reliability in Large-Scale Machine Learning Research Clusters. [https://arxiv.org/abs/2410.21680](https://arxiv.org/abs/2410.21680)
 
-[14] Peter H. Hochschild et al., Google (HotOS 2021). Cores that Don't Count. (https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s01-hochschild.pdf)
+[14] NVIDIA Documentation. Data Center GPU Manager (DCGM) User Guide — Feature Overview and Health Monitoring. [https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/feature-overview.html](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/feature-overview.html)
 
-[15] Apostolos Kokolis et al., Meta (2024). Revisiting Reliability in Large-Scale Machine Learning Research Clusters. (https://arxiv.org/abs/2410.21680)
+[15] NVIDIA Documentation. DCGM API Reference — Field Identifiers (ECC, Xid, and Remapped Rows Field IDs). [https://docs.nvidia.com/datacenter/dcgm/latest/dcgm-api/dcgm-api-field-ids.html](https://docs.nvidia.com/datacenter/dcgm/latest/dcgm-api/dcgm-api-field-ids.html)
 
-[16] David Goldberg (1991). What Every Computer Scientist Should Know About Floating-Point Arithmetic (IEEE 754 NaN/Inf Propagation). (https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html)
+[16] PyTorch Documentation. Automatic Differentiation Package (`torch.autograd.set_detect_anomaly`). [https://pytorch.org/docs/stable/autograd.html](https://pytorch.org/docs/stable/autograd.html)
 
 ---
 

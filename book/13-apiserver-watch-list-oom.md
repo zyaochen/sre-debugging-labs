@@ -20,7 +20,7 @@ python3 tools/forensics.py apiserver_list_oom --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照在存活的 `kube-apiserver` 宿主节点上通过本机回环地址直连 6443 端口抓取 Prometheus `/metrics`，绕过外部负载均衡与拥塞的客户端链路，直接审视 Pod LIST 吞吐与 APF 排队拒绝计数 [[1]](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/) [[5]](https://kubernetes.io/docs/reference/instrumentation/metrics/)：
+第一组快照在存活的 `kube-apiserver` 宿主节点上通过本机回环地址直连 6443 端口抓取 Prometheus `/metrics`，绕过外部负载均衡与拥塞的客户端链路，直接审视 Pod LIST 吞吐与 APF 排队拒绝计数 [[1]](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/) [[2]](https://kubernetes.io/docs/reference/instrumentation/metrics/)：
 
 ```text
 $ curl -sk https://127.0.0.1:6443/metrics | grep -E 'apiserver_flowcontrol_current_inqueue|apiserver_request_total.*verb="LIST".*resource="pods"'
@@ -40,9 +40,9 @@ system:serviceaccount:finops:cost-sync	/api/v1/pods?limit=0	200
 system:serviceaccount:finops:cost-sync	/api/v1/pods?limit=0	200
 ```
 
-审计日志给出了最致命的两个 URI 细节。首先是调用身份：连续命中的都是 `system:serviceaccount:finops:cost-sync`，也就是 2 分钟前刚刚发版上线的辅助成本统计控制器，与核心调度、网络或存储控制面毫无关系。其次是查询字符串 `/api/v1/pods?limit=0`：URL 既没有限定命名空间（跨全集群拉取所有 Pod），又没有携带 `resourceVersion=0` 参数（导致请求强制要求强一致读，绕过 `kube-apiserver` 的 Watch Cache 直接穿透到底层 etcd），还显式传入了 `limit=0`（在 Kubernetes API 约定中表示禁用服务端分页，一次性把全部 14,200 个 Pod 塞进单个 HTTP 响应体返回）[[2]](https://kubernetes.io/docs/reference/using-api/api-concepts/)。
+审计日志给出了最致命的两个 URI 细节。首先是调用身份：连续命中的都是 `system:serviceaccount:finops:cost-sync`，也就是 2 分钟前刚刚发版上线的辅助成本统计控制器，与核心调度、网络或存储控制面毫无关系。其次是查询字符串 `/api/v1/pods?limit=0`：URL 既没有限定命名空间（跨全集群拉取所有 Pod），又没有携带 `resourceVersion=0` 参数（导致请求强制要求强一致读，绕过 `kube-apiserver` 的 Watch Cache 直接穿透到底层 etcd），还显式传入了 `limit=0`（在 Kubernetes API 约定中表示禁用服务端分页，一次性把全部 14,200 个 Pod 塞进单个 HTTP 响应体返回）[[4]](https://kubernetes.io/docs/reference/using-api/api-concepts/)。
 
-第三组快照采自 etcd Leader 节点，同步读取成员端点状态表与磁盘 WAL（Write-Ahead Log，预写日志）`fsync` 延迟直方图桶，用于当场检验底层持久化引擎是否受损 [[14]](https://etcd.io/docs/v3.5/op-guide/monitoring/) [[15]](https://etcd.io/docs/v3.5/op-guide/maintenance/)：
+第三组快照采自 etcd Leader 节点，同步读取成员端点状态表与磁盘 WAL（Write-Ahead Log，预写日志）`fsync` 延迟直方图桶，用于当场检验底层持久化引擎是否受损 [[5]](https://etcd.io/docs/v3.5/op-guide/monitoring/) [[6]](https://etcd.io/docs/v3.5/op-guide/maintenance/)：
 
 ```text
 $ etcdctl endpoint status --write-out=table && curl -sk https://127.0.0.1:2379/metrics | grep wal_fsync_duration_seconds_bucket | tail -n 2
@@ -51,7 +51,7 @@ ENDPOINT       DB SIZE   IS LEADER   RAFT TERM   ERRORS
 etcd_disk_wal_fsync_duration_seconds_bucket{le="0.008"} 99.7%
 ```
 
-这组读数干净利落地给出了底层存储的体检报告：etcd Leader `10.10.0.11:2379` 的数据库物理体积仅为 2.4 GB（距离默认 2 GB 配额调优后常见生产上限 8 GB 仍有极大余量），`ERRORS` 列为空（无 `NOSPACE` 告警或 Raft 异常），`RAFT TERM` 稳定停在 48 未发生 Leader 频繁切换；最关键的存储延迟指标 `etcd_disk_wal_fsync_duration_seconds_bucket{le="0.008"}` 高达 99.7%，即 99.7% 的 WAL 落盘耗时不到 8 ms（etcd 官方硬件指南以 P99 小于 10 ms 作为健康标准）[[14]](https://etcd.io/docs/v3.5/op-guide/monitoring/)。
+这组读数干净利落地给出了底层存储的体检报告：etcd Leader `10.10.0.11:2379` 的数据库物理体积仅为 2.4 GB（距离默认 2 GB 配额调优后常见生产上限 8 GB 仍有极大余量），`ERRORS` 列为空（无 `NOSPACE` 告警或 Raft 异常），`RAFT TERM` 稳定停在 48 未发生 Leader 频繁切换；最关键的存储延迟指标 `etcd_disk_wal_fsync_duration_seconds_bucket{le="0.008"}` 高达 99.7%，即 99.7% 的 WAL 落盘耗时不到 8 ms（etcd 官方硬件指南以 P99 小于 10 ms 作为健康标准）[[5]](https://etcd.io/docs/v3.5/op-guide/monitoring/)。
 
 ![全集群超时为何掩盖单一低优先级控制器：五维取证信号对照](assets/13-apiserver-watch-list-oom/fig-03.svg)
 
@@ -60,7 +60,7 @@ etcd_disk_wal_fsync_duration_seconds_bucket{le="0.008"} 99.7%
 控制面 P0 故障之所以经常演变成长达半小时以上的盲人摸象，根源在于全集群超时与 OOMKilled 这两个剧烈症状自带极强的历史归因惯性。在本次现场，至少有三条干扰假线索（Red Herrings）会把缺乏系统化取证纪律的值班团队迅速拖入歧途：
 
 - **干扰假线索一（RH-1）：etcd 底层 NVMe 磁盘故障或 DB 空间写满拖死 `kube-apiserver`**。运维直觉里，`kubectl` 15 秒超时、504 与 apiserver 重启高度形似 etcd 慢盘或 `mvcc: database space exceeded` 配额锁死。更具迷惑性的是，11.5 次/秒的全量透传读确实会把 etcd 出向网络推高至约 2.88 GiB/s 并拉升 etcd CPU，诱导值班人员盲目执行 `etcdctl defrag` 或切主，反而人为引入 bbolt 全局写锁停顿。快照 [3] 中的 `DB SIZE = 2.4 GB`、`ERRORS` 为空与 `wal_fsync` 99.7% 小于 8 ms 直接证伪了存储故障：etcd 写入与介质完全健康，只是在忠实应答上游透传的大载荷读请求。
-- **干扰假线索二（RH-2）：业务 Pod 数量突增导致控制面容量超出规格边界**。面对 61.4 GiB 内存飙升与两次 OOMKilled，第二条直觉往往指向大促扩容或 HPA 失控导致 Pod 数量突破大集群容量上限 [[6]](https://kubernetes.io/docs/setup/best-practices/cluster-large/)。但实测集群 Pod 总量稳在 14,200 个（均重 18.5 KiB），全部存量一次序列化仅 256.5 MiB，常态下 `kube-apiserver` RSS 只有 11.2 GiB（距 64 GiB 尚有五倍余量）。击穿内存的是高频全量搬运的访问模式，与静态对象规模无关。
+- **干扰假线索二（RH-2）：业务 Pod 数量突增导致控制面容量超出规格边界**。面对 61.4 GiB 内存飙升与两次 OOMKilled，第二条直觉往往指向大促扩容或 HPA 失控导致 Pod 数量突破大集群容量上限 [[7]](https://kubernetes.io/docs/setup/best-practices/cluster-large/)。但实测集群 Pod 总量稳在 14,200 个（均重 18.5 KiB），全部存量一次序列化仅 256.5 MiB，常态下 `kube-apiserver` RSS 只有 11.2 GiB（距 64 GiB 尚有五倍余量）。击穿内存的是高频全量搬运的访问模式，与静态对象规模无关。
 - **干扰假线索三（RH-3）：`kubectl` 全局 15 秒超时与核心控制器大面积 429/504 掩盖单一低优先级 ServiceAccount**。APF 在逻辑队列层把普通工作负载归入 `workload-low`，为何一个辅助成本控制器发疯会连带拖垮 `kubectl` 与核心控制器？根源在于两层耦合：其一，APF 隔离并发座位却无法隔离同进程 Go 堆内存，6.91 GiB/s 的分配洪流迅速触发整进程 OOMKilled；其二，每次 `kube-apiserver` 重启都会在同一毫秒切断数千条 `kubelet`、`kube-proxy`、CoreDNS 与 Operator 的 HTTP/2 Watch 长连接，瞬间引爆跨优先级全量 Relist 雪崩，把单一边缘账号的错误彻底藏进全集群 429/504 噪声里。
 
 ## 1 分钟止血与现场保全
@@ -177,7 +177,7 @@ spec:
 
 ### 第 0–2 分钟：证伪假说 H1（etcd 磁盘慢盘或 DB 配额写满）
 
-第一步先切分最粗的边界：瓶颈究竟发生在存储层（etcd）还是无状态 API 接入层（`kube-apiserver`）？打开保全目录里的 `etcd_status.txt`、`etcd_alarms.txt` 与 `etcd_metrics.txt`，重点核查四个硬指标 [[14]](https://etcd.io/docs/v3.5/op-guide/monitoring/) [[15]](https://etcd.io/docs/v3.5/op-guide/maintenance/)：
+第一步先切分最粗的边界：瓶颈究竟发生在存储层（etcd）还是无状态 API 接入层（`kube-apiserver`）？打开保全目录里的 `etcd_status.txt`、`etcd_alarms.txt` 与 `etcd_metrics.txt`，重点核查四个硬指标 [[5]](https://etcd.io/docs/v3.5/op-guide/monitoring/) [[6]](https://etcd.io/docs/v3.5/op-guide/maintenance/)：
 
 ```bash
 # 查看 etcd 成员状态、物理体积与是否有 NOSPACE 告警
@@ -210,7 +210,7 @@ KUBECONFIG=/etc/kubernetes/admin.conf \
 
 ### 第 5–9 分钟：缩小嫌疑至动词与 APF 队列（证伪假说 H3：核心组件死锁）
 
-接下来把视角从静态存量切到动态请求剖面，直接对比两帧间隔 10 秒落盘的 `apiserver_metrics.txt`，按 `verb`、`resource` 与 `priority_level` 拆分实时请求速率、响应大小分桶以及 APF 排队/执行座位状态 [[1]](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/) [[5]](https://kubernetes.io/docs/reference/instrumentation/metrics/)：
+接下来把视角从静态存量切到动态请求剖面，直接对比两帧间隔 10 秒落盘的 `apiserver_metrics.txt`，按 `verb`、`resource` 与 `priority_level` 拆分实时请求速率、响应大小分桶以及 APF 排队/执行座位状态 [[1]](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/) [[2]](https://kubernetes.io/docs/reference/instrumentation/metrics/)：
 
 ```bash
 # 按 verb 和 resource 统计 apiserver_request_total 增量
@@ -264,21 +264,21 @@ KUBECONFIG=/etc/kubernetes/admin.conf \
 
 ### 跨层机理一：`resourceVersion` 语义如何决定是否绕过 Watch Cache
 
-`kube-apiserver` 默认开启 `--watch-cache=true`，在内存中维护基于 etcd Watch 流持续更新的对象缓存（`cacher`）[[4]](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/)。但 LIST 能否命中该缓存，完全取决于 `resourceVersion` 与分页参数 [[2]](https://kubernetes.io/docs/reference/using-api/api-concepts/)：
+`kube-apiserver` 默认开启 `--watch-cache=true`，在内存中维护基于 etcd Watch 流持续更新的对象缓存（`cacher`）[[8]](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/)。但 LIST 能否命中该缓存，完全取决于 `resourceVersion` 与分页参数 [[4]](https://kubernetes.io/docs/reference/using-api/api-concepts/)：
 
-- **缺省不传（`resourceVersion=""`）**：表示强一致线性读（Most Recent）。在未启用 KEP-2340 缓存一致读的传统控制面里，`kube-apiserver` 必须绕过 Watch Cache 直接向 etcd 发起全量 `Range` RPC [[11]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache)，把 14,200 个 Pod 的 Protobuf 原始字节穿透 gRPC 传回再解码成 `corev1.Pod`。
-- **传入 `resourceVersion="0"`**：表示接受任意版本（Any），直接命中 Watch Cache 内存快照，不触碰 etcd 磁盘与 gRPC 带宽，且可复用预编码字节缓存 [[2]](https://kubernetes.io/docs/reference/using-api/api-concepts/)。
+- **缺省不传（`resourceVersion=""`）**：表示强一致线性读（Most Recent）。在未启用 KEP-2340 缓存一致读的传统控制面里，`kube-apiserver` 必须绕过 Watch Cache 直接向 etcd 发起全量 `Range` RPC [[9]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache)，把 14,200 个 Pod 的 Protobuf 原始字节穿透 gRPC 传回再解码成 `corev1.Pod`。
+- **传入 `resourceVersion="0"`**：表示接受任意版本（Any），直接命中 Watch Cache 内存快照，不触碰 etcd 磁盘与 gRPC 带宽，且可复用预编码字节缓存 [[4]](https://kubernetes.io/docs/reference/using-api/api-concepts/)。
 - **叠加 `limit=0` 禁用分页**：正常分页（如 `limit=500` 配合 `continue`）每次只在堆里驻留约 9 MiB；而 `limit=0` 强制服务端把全部 14,200 个对象一次性装入同一个 `corev1.PodList` 切片编码回写。
 
-由于响应必须走完「etcd gRPC 接收缓冲 → 解码为含大量指针与 map 的 Go `PodList` 结构体树 → JSON/Protobuf 响应缓冲 → HTTP/2 发送帧缓冲」四段管线，多份存活中间副本叠加结构体对齐开销，会带来约 2.4 倍的堆内存放大 [[8]](https://kubernetes.io/blog/2025/05/09/kubernetes-v1-33-streaming-list-responses/) [[16]](https://go.dev/doc/gc-guide)，单次 256.5 MiB LIST 瞬时就要吞掉超 615 MiB 堆内存。
+由于响应必须走完「etcd gRPC 接收缓冲 → 解码为含大量指针与 map 的 Go `PodList` 结构体树 → JSON/Protobuf 响应缓冲 → HTTP/2 发送帧缓冲」四段管线，多份存活中间副本叠加结构体对齐开销，会带来约 2.4 倍的堆内存放大 [[10]](https://kubernetes.io/blog/2025/05/09/kubernetes-v1-33-streaming-list-responses/) [[11]](https://go.dev/doc/gc-guide)，单次 256.5 MiB LIST 瞬时就要吞掉超 615 MiB 堆内存。
 
 ### 跨层机理二：APF 座位估算、Shuffle Sharding 与跨队列 OOM 扩散
 
-APF 并非只按请求个数限流，而是通过工作量估算器（`workEstimator`）按载荷动态扣减并发座位（Seats）[[1]](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/) [[10]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/1040-priority-and-fairness)：
+APF 并非只按请求个数限流，而是通过工作量估算器（`workEstimator`）按载荷动态扣减并发座位（Seats）[[1]](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/) [[12]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/1040-priority-and-fairness)：
 
 1. **大 LIST 扣减多倍 Seat**：普通 `GET` 仅占 1 个 Seat，而不分页的全量 Pod LIST 按估算对象数每 100 对象折算额外座位（受 `maxSeats` 上限约束）。11.5 次/秒全量 LIST 叠加 1–2 秒慢编码写回，单一账号即可抽干 `workload-low` 绝大多数执行座位。
-2. **Shuffle Sharding 挡不住同级座位枯竭**：`workload-low` 虽用 `ByUser` 洗牌分片隔离队列，但所有队列共享同一优先级并发座位池；座位被大 LIST 占满后，同级其余健康控制器只能排队至 480 个并累计触发 2914 次 429 拒绝 [[10]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/1040-priority-and-fairness)。
-3. **进程级 OOM 击穿逻辑隔离**：APF 无法隔离同进程 Go 堆。当 8–12 个全量 LIST 并发编码、叠加慢客户端写回钉住活对象导致 Go GC Pacing 失速时 [[16]](https://go.dev/doc/gc-guide)，容器迅速撞穿 64 GiB 触发 OOMKilled，重启瞬间切断全集群所有优先级（含 `system` 与 `workload-high`）的 Watch 长连接，引爆全局 Relist 与 15 秒超时。
+2. **Shuffle Sharding 挡不住同级座位枯竭**：`workload-low` 虽用 `ByUser` 洗牌分片隔离队列，但所有队列共享同一优先级并发座位池；座位被大 LIST 占满后，同级其余健康控制器只能排队至 480 个并累计触发 2914 次 429 拒绝 [[12]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/1040-priority-and-fairness)。
+3. **进程级 OOM 击穿逻辑隔离**：APF 无法隔离同进程 Go 堆。当 8–12 个全量 LIST 并发编码、叠加慢客户端写回钉住活对象导致 Go GC Pacing 失速时 [[11]](https://go.dev/doc/gc-guide)，容器迅速撞穿 64 GiB 触发 OOMKilled，重启瞬间切断全集群所有优先级（含 `system` 与 `workload-high`）的 Watch 长连接，引爆全局 Relist 与 15 秒超时。
 
 ![apiserver 全量 LIST 放大与 APF 座位争抢状态机：从排队到 OOM 雪崩](assets/13-apiserver-watch-list-oom/fig-04.svg)
 
@@ -322,7 +322,7 @@ $$
 
 #### 3. 净 RSS 爬坡斜率与撞穿 64 GiB OOM 临界的时间预算
 
-在默认 `GOGC=100` 且未配置 `GOMEMLIMIT` 的 Go 运行时下，垃圾回收器试图在堆增长一倍时完成一轮并发标记清扫 [[16]](https://go.dev/doc/gc-guide)。但在 6.91 GiB/s 的连续冲击叠加 APF 排队与 HTTP/2 响应慢写回场景中，正在传输的 `PodList` 缓冲持续作为活对象钉死在堆上，同时 Go 运行时向内核申请的新虚拟页因碎片化与延迟归还（`madvise` 滞后），即使 GC 持续回收掉约 91.9% 的短命临时对象，仍有约 $`\eta_{\text{retain}} \approx 8.1\%`$ 的分配速率转化为持续滞留的净 RSS 增量：
+在默认 `GOGC=100` 且未配置 `GOMEMLIMIT` 的 Go 运行时下，垃圾回收器试图在堆增长一倍时完成一轮并发标记清扫 [[11]](https://go.dev/doc/gc-guide)。但在 6.91 GiB/s 的连续冲击叠加 APF 排队与 HTTP/2 响应慢写回场景中，正在传输的 `PodList` 缓冲持续作为活对象钉死在堆上，同时 Go 运行时向内核申请的新虚拟页因碎片化与延迟归还（`madvise` 滞后），即使 GC 持续回收掉约 91.9% 的短命临时对象，仍有约 $`\eta_{\text{retain}} \approx 8.1\%`$ 的分配速率转化为持续滞留的净 RSS 增量：
 
 $$
 v_{\text{rss}} = R_{\text{alloc,42}} \times \eta_{\text{retain}} \approx 6.91\text{ GiB/s} \times 8.1\% \approx 0.56\text{ GiB/s}
@@ -348,7 +348,7 @@ $$
 
 #### 5. 切换 `SharedInformer` 后的降载倍数
 
-当 `finops:cost-sync` 改造为进程内共享 `SharedIndexInformer` 后，每个控制器副本只在启动阶段（以及约每 10 分钟或断连重同步时）发起一次初始 LIST（带 `resourceVersion="0"` 走 Watch Cache），随后全部增量变更经 Watch 事件流推送 [[12]](https://github.com/kubernetes/client-go/tree/master/tools/cache) [[13]](https://pkg.go.dev/k8s.io/client-go/informers)。3 个副本的稳态 LIST 速率跌至约 0.01 次/秒，相较故障期的 11.5 次/秒直接下降三个数量级：
+当 `finops:cost-sync` 改造为进程内共享 `SharedIndexInformer` 后，每个控制器副本只在启动阶段（以及约每 10 分钟或断连重同步时）发起一次初始 LIST（带 `resourceVersion="0"` 走 Watch Cache），随后全部增量变更经 Watch 事件流推送 [[13]](https://github.com/kubernetes/client-go/tree/master/tools/cache) [[14]](https://pkg.go.dev/k8s.io/client-go/informers)。3 个副本的稳态 LIST 速率跌至约 0.01 次/秒，相较故障期的 11.5 次/秒直接下降三个数量级：
 
 $$
 \text{降载倍数} = \frac{11.5\text{ s}^{-1}}{0.01\text{ s}^{-1}} = 1150\times
@@ -414,7 +414,7 @@ awk -v dl=$((l2-l1)) -v da=$((a2-a1)) -v r="$r2" 'BEGIN {
 
 止血只是把火扑灭，防复发需要同时修补客户端模式、APF 多租户隔离、服务端架构能力以及监控预警四层防线：
 
-1. **客户端代码规范：统一迁移至 `SharedInformer`（List-Watch），严禁定时协程裸调全量 LIST**。任何常驻运行的 Kubernetes 控制器或平台采集组件都必须遵循标准控制循环架构 [[7]](https://kubernetes.io/docs/concepts/architecture/controller/)，通过 `client-go` 提供的 `SharedInformerFactory` 建立进程级共享本地缓存 [[12]](https://github.com/kubernetes/client-go/tree/master/tools/cache) [[13]](https://pkg.go.dev/k8s.io/client-go/informers)。对比故障版本与改造后的核心 Go 代码差异：
+1. **客户端代码规范：统一迁移至 `SharedInformer`（List-Watch），严禁定时协程裸调全量 LIST**。任何常驻运行的 Kubernetes 控制器或平台采集组件都必须遵循标准控制循环架构 [[15]](https://kubernetes.io/docs/concepts/architecture/controller/)，通过 `client-go` 提供的 `SharedInformerFactory` 建立进程级共享本地缓存 [[13]](https://github.com/kubernetes/client-go/tree/master/tools/cache) [[14]](https://pkg.go.dev/k8s.io/client-go/informers)。对比故障版本与改造后的核心 Go 代码差异：
 
 ```go
 // 反模式（引发本次 P0）：30 秒定时协程池直接无缓存、无分页裸调全量 LIST
@@ -433,13 +433,13 @@ factory.WaitForCacheSync(ctx.Done())
 pods, err := podLister.List(labels.Everything())
 ```
 
-对于确需一次性运行的短命脚本（例如离线巡检 CronJob 或临时 CLI 工具，无法维持长连接 Informer），必须在代码审查中强制要求三件套：`ResourceVersion: "0"`（命中 Watch Cache）、`Limit: 500`（配合 `Continue` 分页分块拉取），以及尽量携带 `FieldSelector` / `LabelSelector` 缩小扫描面，或在需要裁剪体积时采用 `PartialObjectMetadata` 仅拉取元数据 [[2]](https://kubernetes.io/docs/reference/using-api/api-concepts/)。
+对于确需一次性运行的短命脚本（例如离线巡检 CronJob 或临时 CLI 工具，无法维持长连接 Informer），必须在代码审查中强制要求三件套：`ResourceVersion: "0"`（命中 Watch Cache）、`Limit: 500`（配合 `Continue` 分页分块拉取），以及尽量携带 `FieldSelector` / `LabelSelector` 缩小扫描面，或在需要裁剪体积时采用 `PartialObjectMetadata` 仅拉取元数据 [[4]](https://kubernetes.io/docs/reference/using-api/api-concepts/)。
 
-2. **控制面租户隔离：拆分 APF `FlowSchema` 与配置 `GOMEMLIMIT` 软防线**。生产集群应把成本统计、安全扫描与 CMDB 同步等辅助组件从共享 `workload-low` 中剥离，归入总份额不超过 5% 的独立低配额 `PriorityLevelConfiguration`。同时在 64 GiB 容器内为 `kube-apiserver` 设置 Go `GOMEMLIMIT=54GiB`（预留约 15% 余量给非堆与内核缓冲）[[16]](https://go.dev/doc/gc-guide)，以部分 CPU 加速 GC 换取进程不发生 OOMKilled，保住全集群 Watch 连接不断线。
+2. **控制面租户隔离：拆分 APF `FlowSchema` 与配置 `GOMEMLIMIT` 软防线**。生产集群应把成本统计、安全扫描与 CMDB 同步等辅助组件从共享 `workload-low` 中剥离，归入总份额不超过 5% 的独立低配额 `PriorityLevelConfiguration`。同时在 64 GiB 容器内为 `kube-apiserver` 设置 Go `GOMEMLIMIT=54GiB`（预留约 15% 余量给非堆与内核缓冲）[[11]](https://go.dev/doc/gc-guide)，以部分 CPU 加速 GC 换取进程不发生 OOMKilled，保住全集群 Watch 连接不断线。
 
-3. **升级控制面底层能力：启用 KEP-3157 WatchList（Streaming LIST）与 KEP-2340 缓存一致读**。KEP-3157（Kubernetes 1.33 默认 Beta）把一次性巨型 `PodList` 编码改为流式推送 Watch `ADDED` 事件并以带 `k8s.io/initial-events-end: "true"` 注解的 `Bookmark` 收尾，将大集合 LIST 峰值堆内存压缩一个数量级以上 [[8]](https://kubernetes.io/blog/2025/05/09/kubernetes-v1-33-streaming-list-responses/) [[9]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/3157-watch-list)。KEP-2340（1.31 起 Beta）则借助 etcd progress notification，使 `resourceVersion=""` 强一致读也能在 Watch Cache 追平修订号后直接命中内存缓存 [[11]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache)。升级小版本时应同步校验 `client-go` 兼容性并在预发压测削峰收益。
+3. **升级控制面底层能力：启用 KEP-3157 WatchList（Streaming LIST）与 KEP-2340 缓存一致读**。KEP-3157（Kubernetes 1.33 默认 Beta）把一次性巨型 `PodList` 编码改为流式推送 Watch `ADDED` 事件并以带 `k8s.io/initial-events-end: "true"` 注解的 `Bookmark` 收尾，将大集合 LIST 峰值堆内存压缩一个数量级以上 [[10]](https://kubernetes.io/blog/2025/05/09/kubernetes-v1-33-streaming-list-responses/) [[16]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/3157-watch-list)。KEP-2340（1.31 起 Beta）则借助 etcd progress notification，使 `resourceVersion=""` 强一致读也能在 Watch Cache 追平修订号后直接命中内存缓存 [[9]](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache)。升级小版本时应同步校验 `client-go` 兼容性并在预发压测削峰收益。
 
-4. **可观测性前置告警：用大载荷 LIST 与 APF 拒绝告警跑在 OOMKilled 前面**。11.5 次/秒在数千 QPS 总量面板里几乎不可见，却足以击穿 64 GiB 内存，必须补齐三条字节放大与队列告警 [[5]](https://kubernetes.io/docs/reference/instrumentation/metrics/)：
+4. **可观测性前置告警：用大载荷 LIST 与 APF 拒绝告警跑在 OOMKilled 前面**。11.5 次/秒在数千 QPS 总量面板里几乎不可见，却足以击穿 64 GiB 内存，必须补齐三条字节放大与队列告警 [[2]](https://kubernetes.io/docs/reference/instrumentation/metrics/)：
 
 ```promql
 # 告警 1：大对象核心资源（pods / nodes / endpointslices）全量 LIST 速率异常飙升
@@ -477,22 +477,37 @@ max by (priority_level) (
 
 ## 参考文献
 
-[1] Kubernetes Documentation. API Priority and Fairness. (https://kubernetes.io/docs/concepts/cluster-administration/flow-control/)
-[2] Kubernetes Documentation. Kubernetes API Concepts (Resource Versions, Efficient Detection of Changes, and Pagination). (https://kubernetes.io/docs/reference/using-api/api-concepts/)
-[3] Kubernetes Documentation. Auditing. (https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
-[4] Kubernetes Documentation. kube-apiserver Command Line Reference. (https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/)
-[5] Kubernetes Documentation. Metrics For Kubernetes System Components. (https://kubernetes.io/docs/reference/instrumentation/metrics/)
-[6] Kubernetes Documentation. Considerations for Large Clusters. (https://kubernetes.io/docs/setup/best-practices/cluster-large/)
-[7] Kubernetes Documentation. Controllers. (https://kubernetes.io/docs/concepts/architecture/controller/)
-[8] Kubernetes Blog. Kubernetes v1.33: Streaming LIST responses. (https://kubernetes.io/blog/2025/05/09/kubernetes-v1-33-streaming-list-responses/)
-[9] Kubernetes SIG API Machinery. KEP-3157: Allowing Informers to Get a Stream of Data Instead of Chunking (WatchList). (https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/3157-watch-list)
-[10] Kubernetes SIG API Machinery. KEP-1040: Priority and Fairness for API Server Requests. (https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/1040-priority-and-fairness)
-[11] Kubernetes SIG API Machinery. KEP-2340: Consistent Reads from Cache. (https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache)
-[12] Kubernetes client-go. Package cache Source Tree (Reflector, DeltaFIFO, SharedIndexInformer). (https://github.com/kubernetes/client-go/tree/master/tools/cache)
-[13] Go Packages Documentation. k8s.io/client-go/informers. (https://pkg.go.dev/k8s.io/client-go/informers)
-[14] etcd Documentation (v3.5). Monitoring etcd. (https://etcd.io/docs/v3.5/op-guide/monitoring/)
-[15] etcd Documentation (v3.5). Maintenance (Compaction, Defragmentation, Space Quota). (https://etcd.io/docs/v3.5/op-guide/maintenance/)
-[16] The Go Programming Language. A Guide to the Go Garbage Collector. (https://go.dev/doc/gc-guide)
+[1] Kubernetes Documentation. API Priority and Fairness. [https://kubernetes.io/docs/concepts/cluster-administration/flow-control/](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/)
+
+[2] Kubernetes Documentation. Metrics For Kubernetes System Components. [https://kubernetes.io/docs/reference/instrumentation/metrics/](https://kubernetes.io/docs/reference/instrumentation/metrics/)
+
+[3] Kubernetes Documentation. Auditing. [https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
+
+[4] Kubernetes Documentation. Kubernetes API Concepts (Resource Versions, Efficient Detection of Changes, and Pagination). [https://kubernetes.io/docs/reference/using-api/api-concepts/](https://kubernetes.io/docs/reference/using-api/api-concepts/)
+
+[5] etcd Documentation (v3.5). Monitoring etcd. [https://etcd.io/docs/v3.5/op-guide/monitoring/](https://etcd.io/docs/v3.5/op-guide/monitoring/)
+
+[6] etcd Documentation (v3.5). Maintenance (Compaction, Defragmentation, Space Quota). [https://etcd.io/docs/v3.5/op-guide/maintenance/](https://etcd.io/docs/v3.5/op-guide/maintenance/)
+
+[7] Kubernetes Documentation. Considerations for Large Clusters. [https://kubernetes.io/docs/setup/best-practices/cluster-large/](https://kubernetes.io/docs/setup/best-practices/cluster-large/)
+
+[8] Kubernetes Documentation. kube-apiserver Command Line Reference. [https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/)
+
+[9] Kubernetes SIG API Machinery. KEP-2340: Consistent Reads from Cache. [https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache)
+
+[10] Kubernetes Blog. Kubernetes v1.33: Streaming LIST responses. [https://kubernetes.io/blog/2025/05/09/kubernetes-v1-33-streaming-list-responses/](https://kubernetes.io/blog/2025/05/09/kubernetes-v1-33-streaming-list-responses/)
+
+[11] The Go Programming Language. A Guide to the Go Garbage Collector. [https://go.dev/doc/gc-guide](https://go.dev/doc/gc-guide)
+
+[12] Kubernetes SIG API Machinery. KEP-1040: Priority and Fairness for API Server Requests. [https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/1040-priority-and-fairness](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/1040-priority-and-fairness)
+
+[13] Kubernetes client-go. Package cache Source Tree (Reflector, DeltaFIFO, SharedIndexInformer). [https://github.com/kubernetes/client-go/tree/master/tools/cache](https://github.com/kubernetes/client-go/tree/master/tools/cache)
+
+[14] Go Packages Documentation. k8s.io/client-go/informers. [https://pkg.go.dev/k8s.io/client-go/informers](https://pkg.go.dev/k8s.io/client-go/informers)
+
+[15] Kubernetes Documentation. Controllers. [https://kubernetes.io/docs/concepts/architecture/controller/](https://kubernetes.io/docs/concepts/architecture/controller/)
+
+[16] Kubernetes SIG API Machinery. KEP-3157: Allowing Informers to Get a Stream of Data Instead of Chunking (WatchList). [https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/3157-watch-list](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/3157-watch-list)
 
 ---
 
