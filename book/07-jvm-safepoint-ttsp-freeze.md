@@ -20,7 +20,7 @@ python3 tools/forensics.py jvm_ttsp_freeze --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照采自 `pricing-jvm` 节点的统一 GC 与安全点日志文件 `/var/log/pricing/gc.log`，直接并列展示最近一次 Young GC 停顿与对应安全点同步生命周期 [[2]](https://openjdk.org/jeps/158) [[3]](https://openjdk.org/jeps/271)：
+第一组快照采自 `pricing-jvm` 节点的统一 GC 与安全点日志文件 `/var/log/pricing/gc.log`，直接并列展示最近一次 Young GC 停顿与对应安全点同步生命周期 [[1]](https://openjdk.org/jeps/158) [[2]](https://openjdk.org/jeps/271)：
 
 ```text
 $ grep -E 'Safepoint|Pause Young' /var/log/pricing/gc.log | tail -n 4
@@ -28,9 +28,9 @@ $ grep -E 'Safepoint|Pause Young' /var/log/pricing/gc.log | tail -n 4
 [2026-07-31T08:52:12.105] Safepoint "G1CollectForAllocation", Time since last: 48120ms, Reaching safepoint: 1834170000ns, Cleanup: 412000ns, At safepoint: 16400000ns, Total: 1850600000ns
 ```
 
-这两行紧邻的日志把整起故障的「黑白颠倒」彻底掀开。第一行来自 `-Xlog:gc*` 标签：`GC(412)` 是一次再普通不过的 G1 新生代疏散停顿（`Pause Young (Normal) (G1 Evacuation Pause)`），耗时只有 16.4 ms，既没有晋升失败标记，也没有 Mixed 或 Full GC 升级 [[11]](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)。但紧随其后 1 毫秒打印的第二行 `-Xlog:safepoint=info` 日志却给出了触目惊心的真相：为了执行 `G1CollectForAllocation` 这一次安全点操作，距离上一次安全点间隔了 48120 ms（约 48.12 秒），JVM 花在 `Reaching safepoint` 阶段的时间竟然高达 1834170000 纳秒（1834.17 ms），清理阶段 `Cleanup` 耗时 412000 纳秒（0.412 ms），而真正进入安全点干活的 `At safepoint` 只有 16400000 纳秒（16.4 ms），整个安全点把所有应用线程死死按住的总时长 `Total` 达到 1850600000 纳秒（1850.6 ms）。
+这两行紧邻的日志把整起故障的「黑白颠倒」彻底掀开。第一行来自 `-Xlog:gc*` 标签：`GC(412)` 是一次再普通不过的 G1 新生代疏散停顿（`Pause Young (Normal) (G1 Evacuation Pause)`），耗时只有 16.4 ms，既没有晋升失败标记，也没有 Mixed 或 Full GC 升级 [[3]](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)。但紧随其后 1 毫秒打印的第二行 `-Xlog:safepoint=info` 日志却给出了触目惊心的真相：为了执行 `G1CollectForAllocation` 这一次安全点操作，距离上一次安全点间隔了 48120 ms（约 48.12 秒），JVM 花在 `Reaching safepoint` 阶段的时间竟然高达 1834170000 纳秒（1834.17 ms），清理阶段 `Cleanup` 耗时 412000 纳秒（0.412 ms），而真正进入安全点干活的 `At safepoint` 只有 16400000 纳秒（16.4 ms），整个安全点把所有应用线程死死按住的总时长 `Total` 达到 1850600000 纳秒（1850.6 ms）。
 
-第二组快照采自同一日志文件里由 `-XX:+SafepointTimeout` 触发的超时诊断输出，用于在 TTSP 超过阈值时直接抓出「迟到不进点」的罪魁线程 [[9]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp) [[10]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)：
+第二组快照采自同一日志文件里由 `-XX:+SafepointTimeout` 触发的超时诊断输出，用于在 TTSP 超过阈值时直接抓出「迟到不进点」的罪魁线程 [[4]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp) [[5]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)：
 
 ```text
 $ grep 'safepoint_timeout' /var/log/pricing/gc.log | head -n 3
@@ -41,7 +41,7 @@ $ grep 'safepoint_timeout' /var/log/pricing/gc.log | head -n 3
 
 这份输出几乎是一份指名道姓的「现场通缉令」。HotSpot 内核函数 `SafepointSynchronize::begin` 在等待全员抵达安全点超过 1000 ms（`SafepointTimeoutDelay` 默认或配置阈值）后打印超时告警，明确指出线程 `"batch-scorer-3"`（操作系统线程标识 `tid=0x7f8a12`）在同步请求发出 1834 ms 后依然处于运行态未停下，其停留在即时编译热点中的方法栈帧为 `com.pricing.MatrixScorer.dotProductIntLoop(MatrixScorer.java:142)`，注解直指 C2 编译后的 `int` 计数循环。
 
-第三组快照通过 JDK 自带诊断命令 `jcmd` 实时读取运行中 JVM 的生效标志，用于核验到底是默认编译器行为还是异常启动参数导致了安全点轮询缺失 [[13]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) [[14]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)：
+第三组快照通过 JDK 自带诊断命令 `jcmd` 实时读取运行中 JVM 的生效标志，用于核验到底是默认编译器行为还是异常启动参数导致了安全点轮询缺失 [[6]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) [[7]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)：
 
 ```text
 $ jcmd $(pgrep -f pricing) VM.flags | tr ' ' '\n' | grep -E 'UseG1GC|UseCountedLoopSafepoints|SafepointTimeout'
@@ -50,7 +50,7 @@ $ jcmd $(pgrep -f pricing) VM.flags | tr ' ' '\n' | grep -E 'UseG1GC|UseCountedL
 -XX:+SafepointTimeout
 ```
 
-三行生效标志拼出了最后一块关键拼图：该节点启用了 G1 垃圾回收器（`-XX:+UseG1GC`）与安全点超时日志（`-XX:+SafepointTimeout`），但命令行里赫然混入了一条极其危险的负向覆盖开关 `-XX:-UseCountedLoopSafepoints`。正是这条显式关闭指令，把现代 HotSpot C2 默认开启的计数循环安全点与 Loop Strip Mining 护栏一刀砍断 [[7]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)。
+三行生效标志拼出了最后一块关键拼图：该节点启用了 G1 垃圾回收器（`-XX:+UseG1GC`）与安全点超时日志（`-XX:+SafepointTimeout`），但命令行里赫然混入了一条极其危险的负向覆盖开关 `-XX:-UseCountedLoopSafepoints`。正是这条显式关闭指令，把现代 HotSpot C2 默认开启的计数循环安全点与 Loop Strip Mining 护栏一刀砍断 [[8]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)。
 
 ![GC 面板为何绿灯却全局冻屏：五维取证信号拆穿 16.4ms 假象](assets/07-jvm-safepoint-ttsp-freeze/fig-03.svg)
 
@@ -58,9 +58,9 @@ $ jcmd $(pgrep -f pricing) VM.flags | tr ' ' '\n' | grep -E 'UseG1GC|UseCountedL
 
 在实际值班场景中，很多团队并没有提前在标准大盘里接入 `Reaching safepoint` 曲线，甚至线上默认只开了 `-Xlog:gc` 而没开 `safepoint` 标签。面对「应用卡死 1.84 秒、GC 面板 16.4 ms」这一反直觉组合，现场存在三条极容易把排障组带偏的干扰假线索（Red Herrings）。
 
-- **干扰假线索一（RH-1）：G1 Mixed GC 晋升失败（Evacuation Failure）或巨型对象分配触发长停顿**。Java 服务只要出现接近 2 秒的全局卡顿，值班人员的肌肉记忆往往直接指向 G1 的疏散失败（To-Space Exhausted）或并发标记赶不上分配速率退化为单线程 Serial Full GC。尤其当业务同事反馈「最近上线了新的定价特征矩阵，单次批量打分要分配大数组」时，大家很容易顺着「巨型对象（Humongous Object）占满 Region 引发晋升失败」的剧本去盲调 `-XX:G1HeapRegionSize` 或调大 `-Xmx`。但对照快照 [1] 即可发现，`GC(412)` 是一次普通的 Young Evacuation Pause，实际 `At safepoint` 只有 16.4 ms，全日志没有任何 `Evacuation Failure`、`To-space exhausted` 或 `Pause Full` 记录 [[11]](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)。把堆从 16 GiB 翻倍到 32 GiB，不仅治不好 1.83 秒的冻屏，反而可能把安全点间隔拉长后让每次触发更难抓现行。
-- **干扰假线索二（RH-2）：宿主机磁盘满或 I/O 抖动导致写 `gc.log` 阻塞 JVM**。这条假线索的迷惑性极高，因为它在真实 JVM 生产史上确实发生过多次——同步写 GC 日志到慢盘或将 `/tmp/hsperfdata_<user>` 映射到发生脏页回写的磁盘时，HotSpot 线程在向内存映射文件写计数器或刷新日志缓冲区时会被内核阻塞在 `D` 状态，直接把安全点卡住数秒 [[15]](https://www.evanjones.ca/jvm-mmap-pause.html)。当值班同学看到应用停顿与 GC 日志时间点完全重合，而 GC 内部耗时又极短时，常常会怀疑「是不是磁盘写满或者刷盘卡住导致写日志阻塞了 VMThread」。然而本次故障中，`/var/log/pricing` 所在 NVMe 卷空间充裕且宿主机 `iowait` 长期低于 0.2%，同时快照 [2] 的超时栈清晰显示 `batch-scorer-3` 处于纯用户态 CPU 计算中，根本没有陷入磁盘 I/O 等待。
-- **干扰假线索三（RH-3）：JMX `GarbageCollectorMXBean` 与 Prometheus 16.4 ms 绿灯制造的「非 JVM 问题」反向盲区**。前两条假线索把排查引向错误的 JVM 内部嫌疑人，第三条假线索则更隐蔽：它利用监控口径的盲区，让人直接把 JVM 排除出了嫌疑名单。主流 Java 应用监控（Micrometer、Prometheus JMX Exporter、Dropwizard Metrics）采集 GC 耗时依赖 `java.lang.management.GarbageCollectorMXBean` 暴露的 `GcInfo.getDuration()` [[12]](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html)。该接口的规范边界只度量垃圾回收器自身在安全点内执行清理的时段，完全不包含安全点同步等待时间（TTSP）与反优化、锁撤销等非 GC 安全点操作。看着满屏 16.4 ms 的绿灯面板，值班团队很容易产生错觉：「JVM 很健康，这 1.84 秒停顿肯定是上游负载均衡长连接重置、宿主机网卡微突发丢包或者容器 CPU 节流引起的」，白白在网络抓包和网关日志里耗掉宝贵的 20 分钟。
+- **干扰假线索一（RH-1）：G1 Mixed GC 晋升失败（Evacuation Failure）或巨型对象分配触发长停顿**。Java 服务只要出现接近 2 秒的全局卡顿，值班人员的肌肉记忆往往直接指向 G1 的疏散失败（To-Space Exhausted）或并发标记赶不上分配速率退化为单线程 Serial Full GC。尤其当业务同事反馈「最近上线了新的定价特征矩阵，单次批量打分要分配大数组」时，大家很容易顺着「巨型对象（Humongous Object）占满 Region 引发晋升失败」的剧本去盲调 `-XX:G1HeapRegionSize` 或调大 `-Xmx`。但对照快照 [1] 即可发现，`GC(412)` 是一次普通的 Young Evacuation Pause，实际 `At safepoint` 只有 16.4 ms，全日志没有任何 `Evacuation Failure`、`To-space exhausted` 或 `Pause Full` 记录 [[3]](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)。把堆从 16 GiB 翻倍到 32 GiB，不仅治不好 1.83 秒的冻屏，反而可能把安全点间隔拉长后让每次触发更难抓现行。
+- **干扰假线索二（RH-2）：宿主机磁盘满或 I/O 抖动导致写 `gc.log` 阻塞 JVM**。这条假线索的迷惑性极高，因为它在真实 JVM 生产史上确实发生过多次——同步写 GC 日志到慢盘或将 `/tmp/hsperfdata_<user>` 映射到发生脏页回写的磁盘时，HotSpot 线程在向内存映射文件写计数器或刷新日志缓冲区时会被内核阻塞在 `D` 状态，直接把安全点卡住数秒 [[9]](https://www.evanjones.ca/jvm-mmap-pause.html)。当值班同学看到应用停顿与 GC 日志时间点完全重合，而 GC 内部耗时又极短时，常常会怀疑「是不是磁盘写满或者刷盘卡住导致写日志阻塞了 VMThread」。然而本次故障中，`/var/log/pricing` 所在 NVMe 卷空间充裕且宿主机 `iowait` 长期低于 0.2%，同时快照 [2] 的超时栈清晰显示 `batch-scorer-3` 处于纯用户态 CPU 计算中，根本没有陷入磁盘 I/O 等待。
+- **干扰假线索三（RH-3）：JMX `GarbageCollectorMXBean` 与 Prometheus 16.4 ms 绿灯制造的「非 JVM 问题」反向盲区**。前两条假线索把排查引向错误的 JVM 内部嫌疑人，第三条假线索则更隐蔽：它利用监控口径的盲区，让人直接把 JVM 排除出了嫌疑名单。主流 Java 应用监控（Micrometer、Prometheus JMX Exporter、Dropwizard Metrics）采集 GC 耗时依赖 `java.lang.management.GarbageCollectorMXBean` 暴露的 `GcInfo.getDuration()` [[10]](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html)。该接口的规范边界只度量垃圾回收器自身在安全点内执行清理的时段，完全不包含安全点同步等待时间（TTSP）与反优化、锁撤销等非 GC 安全点操作。看着满屏 16.4 ms 的绿灯面板，值班团队很容易产生错觉：「JVM 很健康，这 1.84 秒停顿肯定是上游负载均衡长连接重置、宿主机网卡微突发丢包或者容器 CPU 节流引起的」，白白在网络抓包和网关日志里耗掉宝贵的 20 分钟。
 
 ## 1 分钟止血与现场保全
 
@@ -70,7 +70,7 @@ $ jcmd $(pgrep -f pricing) VM.flags | tr ' ' '\n' | grep -E 'UseG1GC|UseCountedL
 
 ### 30 秒无损现场保全脚本
 
-在实施流量摘除或打分池隔离之前，花 30 秒在故障节点上执行以下只读保全脚本，将易失性的 JVM 参数、安全点日志、无安全点偏差采样以及宿主机 I/O 与调度基线一次性落盘到 `/var/tmp/dbg07-forensics-*` 目录。这里要特别强调一条运行时取证铁律：在排查 TTSP 冻结时，切忌只依赖 `jstack` 或 `jcmd Thread.print`，因为它们本身需要触发安全点或线程本地握手，面对被 C2 计数循环锁死的线程，传统线程栈工具要么被迫干等 1.8 秒直到循环结束才采到「事后假现场」，要么根本抓不到循环体内部的热点帧 [[4]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/) [[16]](https://github.com/async-profiler/async-profiler)。必须配合基于操作系统信号与硬件事件（`perf_events` / `AsyncGetCallTrace`）的 `async-profiler` 或 Linux `perf record`，才能在冻屏发生的正中间直接拍下凶手线程的真实指令指针。
+在实施流量摘除或打分池隔离之前，花 30 秒在故障节点上执行以下只读保全脚本，将易失性的 JVM 参数、安全点日志、无安全点偏差采样以及宿主机 I/O 与调度基线一次性落盘到 `/var/tmp/dbg07-forensics-*` 目录。这里要特别强调一条运行时取证铁律：在排查 TTSP 冻结时，切忌只依赖 `jstack` 或 `jcmd Thread.print`，因为它们本身需要触发安全点或线程本地握手，面对被 C2 计数循环锁死的线程，传统线程栈工具要么被迫干等 1.8 秒直到循环结束才采到「事后假现场」，要么根本抓不到循环体内部的热点帧 [[11]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/) [[12]](https://github.com/async-profiler/async-profiler)。必须配合基于操作系统信号与硬件事件（`perf_events` / `AsyncGetCallTrace`）的 `async-profiler` 或 Linux `perf record`，才能在冻屏发生的正中间直接拍下凶手线程的真实指令指针。
 
 ```bash
 OUT="/var/tmp/dbg07-forensics-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -103,7 +103,7 @@ wait
 awk '{print "minflt="$10, "majflt="$12, "utime="$14, "stime="$15}' "/proc/${PID}/stat" > "$OUT/proc_stat_t2.txt"
 ```
 
-注意上述脚本中所有命令的设计边界：第 1 步 `VM.flags`、`VM.command_line` 与 `Compiler.codecache` 通过 Attach 机制在目标 JVM 内部轻量读取元数据，不会引发全员 STW；第 3 步 `asprof`（`async-profiler` 3.x CLI）加 `-t` 参数按线程拆分火焰图，专门用于把 `batch-scorer-3` 独立从 255 条在线业务线程里拎出来 [[16]](https://github.com/async-profiler/async-profiler)；第 4 步前后两次读取 `/proc/${PID}/stat` 第 12 列 `majflt`（主缺页次数），用来定量核验是否存在 `MappedByteBuffer` 或 `hsperfdata` 磁盘缺页卡死线程。
+注意上述脚本中所有命令的设计边界：第 1 步 `VM.flags`、`VM.command_line` 与 `Compiler.codecache` 通过 Attach 机制在目标 JVM 内部轻量读取元数据，不会引发全员 STW；第 3 步 `asprof`（`async-profiler` 3.x CLI）加 `-t` 参数按线程拆分火焰图，专门用于把 `batch-scorer-3` 独立从 255 条在线业务线程里拎出来 [[12]](https://github.com/async-profiler/async-profiler)；第 4 步前后两次读取 `/proc/${PID}/stat` 第 12 列 `majflt`（主缺页次数），用来定量核验是否存在 `MappedByteBuffer` 或 `hsperfdata` 磁盘缺页卡死线程。
 
 ### 1 分钟在线止血与验证判据
 
@@ -121,7 +121,7 @@ awk '{print "minflt="$10, "majflt="$12, "utime="$14, "stime="$15}' "/proc/${PID}
 
 ### 第 2–4 分钟：证伪假线索一（G1 Mixed GC 晋升失败与大对象停顿）
 
-首先检验最具惯性的怀疑对象：1.84 秒停顿是不是某次监控遗漏的 G1 异常长 GC（例如晋升失败、并发模式失败或 Full GC）？执行以下命令对 `/var/log/pricing/gc.log` 进行全量关键字扫描，并对照 `jstat -gcutil` 的累计计数 [[3]](https://openjdk.org/jeps/271) [[11]](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)：
+首先检验最具惯性的怀疑对象：1.84 秒停顿是不是某次监控遗漏的 G1 异常长 GC（例如晋升失败、并发模式失败或 Full GC）？执行以下命令对 `/var/log/pricing/gc.log` 进行全量关键字扫描，并对照 `jstat -gcutil` 的累计计数 [[2]](https://openjdk.org/jeps/271) [[3]](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)：
 
 ```bash
 grep -E 'Evacuation Failure|To-space exhausted|Pause Full|Pause Mixed|Humongous' /var/log/pricing/gc.log | tail -n 20
@@ -135,7 +135,7 @@ jstat -gcutil "$(pgrep -f pricing | head -n 1)" 1000 1
 - 对应的 `Safepoint "G1CollectForAllocation"` 中 `At safepoint` 精确等于 16400000 ns（16.4 ms），两者分毫不差；
 - 真正的 1834170000 ns（1834.17 ms）全部堆积在 `Reaching safepoint` 字段里，也就是 GC 尚未开始执行前的「等所有线程停下来」阶段。
 
-到这里，我们不仅证伪了 RH-1（G1 垃圾回收本身完全健康），同时也一举解释了 RH-3（为什么 Prometheus GC 停顿面板始终一片绿灯）：JMX `GarbageCollectorMXBean` 忠实地汇报了 16.4 ms 的 `At safepoint` 耗时，对长达 1.834 秒的 `Reaching safepoint` 视而不见 [[12]](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html)。嫌疑空间至此从「全栈慢请求」直接压缩到「是什么把 JVM 卡在 `Reaching safepoint` 阶段长达 1.83 秒」。
+到这里，我们不仅证伪了 RH-1（G1 垃圾回收本身完全健康），同时也一举解释了 RH-3（为什么 Prometheus GC 停顿面板始终一片绿灯）：JMX `GarbageCollectorMXBean` 忠实地汇报了 16.4 ms 的 `At safepoint` 耗时，对长达 1.834 秒的 `Reaching safepoint` 视而不见 [[10]](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html)。嫌疑空间至此从「全栈慢请求」直接压缩到「是什么把 JVM 卡在 `Reaching safepoint` 阶段长达 1.83 秒」。
 
 ### 第 4–7 分钟：证伪假线索二（磁盘写 `gc.log`、`hsperfdata` 缺页与 OS CPU 节流）
 
@@ -152,14 +152,14 @@ awk '{print FILENAME, $2}' /var/tmp/dbg07-forensics-*/proc_stat_t*.txt
 实测数据逐条排除了全部操作系统嫌疑：
 
 - **磁盘 I/O 维度**：`/var/log/pricing` 所在卷与 `/tmp` 所在卷的 `%iowait` 均低于 0.2%，设备 `%util` 不足 3%，`w_await` 维持在 0.4 ms 以下。结合 `df -h` 确认磁盘剩余空间超 65%。由此彻底证伪 RH-2（宿主机磁盘写满或慢盘阻塞写 `gc.log`）。
-- **内存映射缺页维度**：前后两次采集 `/proc/<pid>/stat` 的 `majflt`（主缺页中断次数）增量为 0，且 `vmstat 1 2` 中 `si/so`（Swap 换入换出）恒为 0。这意味着该节点没有发生 `hsperfdata` 或 `MappedByteBuffer` 因磁盘脏页回写/换入导致的内核态阻塞 [[15]](https://www.evanjones.ca/jvm-mmap-pause.html)。
+- **内存映射缺页维度**：前后两次采集 `/proc/<pid>/stat` 的 `majflt`（主缺页中断次数）增量为 0，且 `vmstat 1 2` 中 `si/so`（Swap 换入换出）恒为 0。这意味着该节点没有发生 `hsperfdata` 或 `MappedByteBuffer` 因磁盘脏页回写/换入导致的内核态阻塞 [[9]](https://www.evanjones.ca/jvm-mmap-pause.html)。
 - **容器 CPU 调度维度**：`cpu.stat` 中 `nr_throttled` 在故障期间零增长，`cpu.pressure` 的 `some avg10` 低于 0.3%。与本书 `DBG-01` 的 cgroups CPU 节流不同，本节点的操作系统调度器极其充裕，所有可运行线程都能立刻拿到物理 CPU 核心。
 
 三组硬指标同时归零，把操作系统层的所有外部干扰全部清场：线程不是因为「拿不到 CPU」或「卡在内核 I/O」而迟到，而是稳稳占着一颗物理核在用户态高速狂奔，却拒绝响应安全点召唤。
 
 ### 第 7–11 分钟：锁定单条迟到线程与无偏采样互证
 
-既然凶手线程正在用户态烧 CPU 且拒绝进入安全点，下一步就是点名抓人。如果节点已经提前开启了 `-XX:+SafepointTimeout`（默认超时 10000 ms，本次服务按生产建议配置了 `-XX:SafepointTimeoutDelay=1000`），直接检索统一日志中的超时段落即可得到快照 [2] [[9]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)：
+既然凶手线程正在用户态烧 CPU 且拒绝进入安全点，下一步就是点名抓人。如果节点已经提前开启了 `-XX:+SafepointTimeout`（默认超时 10000 ms，本次服务按生产建议配置了 `-XX:SafepointTimeoutDelay=1000`），直接检索统一日志中的超时段落即可得到快照 [2] [[4]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)：
 
 ```bash
 grep -A 4 'SafepointSynchronize::begin: Timeout detected' /var/log/pricing/gc.log | head -n 10
@@ -170,13 +170,13 @@ grep -A 4 'SafepointSynchronize::begin: Timeout detected' /var/log/pricing/gc.lo
 在许多尚未配置 `-XX:+SafepointTimeout` 的老旧生产节点上，值班工程师怎么抓到这条迟到线程？答案就在保全阶段采集的 `async-profiler` 线程视图（`cpu_threads.html`）或 `perf report` 与 `top -H` 交叉比对中：
 
 - `top -H -p $PID` 会暴露一个极具辨识度的画面：在 1.8 秒冻屏窗口里，255 条业务线程的 CPU 占用率全部掉到 0.0%（已在内核 `futex` 挂起），唯独 `batch-scorer-3`（十进制 TID 对应十六进制 `0x7f8a12`）一条线程死死吃满 100% 单核用户态 CPU；
-- 打开 `async-profiler` 生成的按线程拆分的 CPU 火焰图（因为 `async-profiler` 利用 `perf_events` 与 `AsyncGetCallTrace` 异步中断采样，完全不受安全点偏差影响 [[16]](https://github.com/async-profiler/async-profiler)），可以看到 `batch-scorer-3` 的 100% 样本全都堆在 `com.pricing.MatrixScorer.dotProductIntLoop` 这一个帧上，既没有进入 JNI Native 方法（排除了 `GetPrimitiveArrayCritical` 临界区阻塞），也没有任何 `Unsafe.copyMemory` 或锁自旋调用。
+- 打开 `async-profiler` 生成的按线程拆分的 CPU 火焰图（因为 `async-profiler` 利用 `perf_events` 与 `AsyncGetCallTrace` 异步中断采样，完全不受安全点偏差影响 [[12]](https://github.com/async-profiler/async-profiler)），可以看到 `batch-scorer-3` 的 100% 样本全都堆在 `com.pricing.MatrixScorer.dotProductIntLoop` 这一个帧上，既没有进入 JNI Native 方法（排除了 `GetPrimitiveArrayCritical` 临界区阻塞），也没有任何 `Unsafe.copyMemory` 或锁自旋调用。
 
 两条独立证据链（HotSpot 安全点超时报告 + OS 级异步火焰图）严丝合缝地指向同一行纯 Java 代码：`MatrixScorer.java` 第 142 行的 `dotProductIntLoop` 方法。
 
 ### 第 11–15 分钟：核对 JVM 标志与反编译验证，闭合假说树
 
-按常理说，从 JDK 10 引入 Loop Strip Mining（`JDK-8186027`）开始，G1 垃圾回收器默认就会为 C2 计数循环插入外层安全点轮询，为什么 `pricing-jvm` 运行在现代 JDK 上却依然中招 [[7]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)？带着这个最后的关键追问，执行快照 [3] 的命令核查运行期生效标志 [[14]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)：
+按常理说，从 JDK 10 引入 Loop Strip Mining（`JDK-8186027`）开始，G1 垃圾回收器默认就会为 C2 计数循环插入外层安全点轮询，为什么 `pricing-jvm` 运行在现代 JDK 上却依然中招 [[8]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)？带着这个最后的关键追问，执行快照 [3] 的命令核查运行期生效标志 [[7]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)：
 
 ```bash
 jcmd "$(pgrep -f pricing | head -n 1)" VM.flags | tr ' ' '\n' | grep -E 'UseG1GC|UseCountedLoopSafepoints|LoopStripMining|SafepointTimeout'
@@ -196,13 +196,13 @@ jcmd "$(pgrep -f pricing | head -n 1)" VM.flags | tr ' ' '\n' | grep -E 'UseG1GC
 
 在 HotSpot JVM 中，像 G1 Young Evacuation 这样的分代复制回收器在移动堆上存活对象、改写对象引用指针时，必须确保没有任何应用线程（Mutator）正在并发读写旧地址，并且每个挂起的线程都必须能提供精确的 OopMap（Object Pointer Map，记录当前栈帧与寄存器里哪些槽位存放着对象引用）。如果在任意一条机器指令处用操作系统信号强行暂停线程，编译器就得为每一条机器指令生成体积庞大到不可接受的 OopMap。
 
-因此，HotSpot 选择了协作式抢占（Cooperative Preemption）：编译器只在若干安全位置——方法返回前、非计数循环的回边（Back-Edge）、以及进入/退出 JNI 边界——生成对应的 OopMap 并插入极轻量的安全点轮询指令（Safepoint Poll），线程只有在自己主动执行到轮询指令时才会检查是否需要暂停 [[4]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/) [[5]](https://psy-lob-saw.blogspot.com/2015/12/safepoints.html)。
+因此，HotSpot 选择了协作式抢占（Cooperative Preemption）：编译器只在若干安全位置——方法返回前、非计数循环的回边（Back-Edge）、以及进入/退出 JNI 边界——生成对应的 OopMap 并插入极轻量的安全点轮询指令（Safepoint Poll），线程只有在自己主动执行到轮询指令时才会检查是否需要暂停 [[11]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/) [[13]](https://psy-lob-saw.blogspot.com/2015/12/safepoints.html)。
 
-在机制演进上，早期 HotSpot 使用全局轮询页（Global Polling Page）：在 x86-64 上，轮询指令只是一条读取固定虚拟内存页地址的 `test %eax, offset(%rip)` 指令。平时该内存页权限为 `PROT_READ`，读操作命中 L1 缓存只需 1 个时钟周期，开销几乎为零；当 `VMThread` 需要发起全局安全点（进入 `SafepointSynchronize::begin`）时，它会调用 `mprotect` 将该轮询页权限改为 `PROT_NONE`。随后各 Java 线程一执行到 `test` 指令就会触发硬件 `SIGSEGV` 缺页异常，HotSpot 注册的信号处理器识别出故障地址正好是轮询页，便顺势将该线程挂起到安全点等待队列上 [[4]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/) [[10]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)。
+在机制演进上，早期 HotSpot 使用全局轮询页（Global Polling Page）：在 x86-64 上，轮询指令只是一条读取固定虚拟内存页地址的 `test %eax, offset(%rip)` 指令。平时该内存页权限为 `PROT_READ`，读操作命中 L1 缓存只需 1 个时钟周期，开销几乎为零；当 `VMThread` 需要发起全局安全点（进入 `SafepointSynchronize::begin`）时，它会调用 `mprotect` 将该轮询页权限改为 `PROT_NONE`。随后各 Java 线程一执行到 `test` 指令就会触发硬件 `SIGSEGV` 缺页异常，HotSpot 注册的信号处理器识别出故障地址正好是轮询页，便顺势将该线程挂起到安全点等待队列上 [[11]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/) [[5]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)。
 
-从 JDK 10 引入 JEP 312：线程本地握手（Thread-Local Handshakes）之后，HotSpot 将全局轮询页进化为每线程独立的本地轮询字/轮询页指针（保存在线程本地结构体中，x86-64 上典型指令为 `mov 0x...(%r15), %r10; test %eax, (%r10)`）[[1]](https://openjdk.org/jeps/312) [[4]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/)。线程本地握手让单线程级操作（例如抓取单条线程栈、撤销单个对象的偏向锁、ZGC 染色指针局部屏障切换）不再需要把整个 JVM 全部冻住；但必须清醒地认识到，JEP 312 并没有消灭全局 STW 安全点。像 G1 `G1CollectForAllocation` 这类全堆一致性停顿，依然要求 `VMThread` 武装全部 256 条线程的本地轮询页，并轮询等待每一条处于 `_thread_in_Java` 状态的线程全部停稳，才允许从 `SYNCHRONIZING` 状态跃迁至 `SYNCHRONIZED` 状态开始执行那 16.4 ms 的 GC 工作。
+从 JDK 10 引入 JEP 312：线程本地握手（Thread-Local Handshakes）之后，HotSpot 将全局轮询页进化为每线程独立的本地轮询字/轮询页指针（保存在线程本地结构体中，x86-64 上典型指令为 `mov 0x...(%r15), %r10; test %eax, (%r10)`）[[14]](https://openjdk.org/jeps/312) [[11]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/)。线程本地握手让单线程级操作（例如抓取单条线程栈、撤销单个对象的偏向锁、ZGC 染色指针局部屏障切换）不再需要把整个 JVM 全部冻住；但必须清醒地认识到，JEP 312 并没有消灭全局 STW 安全点。像 G1 `G1CollectForAllocation` 这类全堆一致性停顿，依然要求 `VMThread` 武装全部 256 条线程的本地轮询页，并轮询等待每一条处于 `_thread_in_Java` 状态的线程全部停稳，才允许从 `SYNCHRONIZING` 状态跃迁至 `SYNCHRONIZED` 状态开始执行那 16.4 ms 的 GC 工作。
 
-HotSpot 的线程状态机决定了谁会拖慢 TTSP [[5]](https://psy-lob-saw.blogspot.com/2015/12/safepoints.html) [[10]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)：
+HotSpot 的线程状态机决定了谁会拖慢 TTSP [[13]](https://psy-lob-saw.blogspot.com/2015/12/safepoints.html) [[5]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)：
 
 - 处于 `_thread_blocked`（等待锁、I/O 或 `sleep`）和 `_thread_in_native`（执行非临界区 JNI）的线程被视为「已经在安全点上」，`VMThread` 无需等待它们；它们只需在企图返回 Java 态时主动检查轮询页并挂起即可。
 - 唯独处于 `_thread_in_Java`（正在执行解释器字节码或 JIT 编译后机器码）的线程，必须自己跑到下一个轮询指令处才会触发挂起。只要这 256 条线程里有 255 条已经秒级停稳、只剩 1 条在 `_thread_in_Java` 里迟迟不碰轮询指令，全局安全点就形成严苛的「最慢单线程木桶效应」——全进程同步冻屏时间完全由最后到达安全点的那一条线程决定。
@@ -211,7 +211,7 @@ HotSpot 的线程状态机决定了谁会拖慢 TTSP [[5]](https://psy-lob-saw.b
 
 ### 跨层机理二：HotSpot C2 计数 `int` 循环优化与 Loop Strip Mining 拆环原理
 
-为什么 `batch-scorer-3` 连续跑了 1834 ms 都没有遇到哪怕一次安全点轮询？根源藏在 `MatrixScorer.dotProductIntLoop` 的代码结构与 HotSpot C2 编译器的循环识别规则里 [[6]](https://psy-lob-saw.blogspot.com/2016/02/wait-for-it-counteduncounted-loops.html) [[7]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)。来看本次故障中触发陷阱的典型矩阵内积代码模式：
+为什么 `batch-scorer-3` 连续跑了 1834 ms 都没有遇到哪怕一次安全点轮询？根源藏在 `MatrixScorer.dotProductIntLoop` 的代码结构与 HotSpot C2 编译器的循环识别规则里 [[15]](https://psy-lob-saw.blogspot.com/2016/02/wait-for-it-counteduncounted-loops.html) [[8]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)。来看本次故障中触发陷阱的典型矩阵内积代码模式：
 
 ```java
 // com.pricing.MatrixScorer (Line 138-147)
@@ -226,7 +226,7 @@ public static double dotProductIntLoop(double[] weights, double[] features, int 
 }
 ```
 
-在 HotSpot C2 编译器（`src/hotspot/share/opto/loopnode.cpp`）的抽象里，满足以下四个条件的循环会被归类为计数循环（Counted Loop）：循环归纳变量为 `int`（或 JDK 16+ 经 `JDK-8223051` 扩展后的 `long` [[8]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/c2_globals.hpp)）、步长（Stride）为编译期常量、边界条件在循环内不变、且退出比较为简单整数不等式 [[6]](https://psy-lob-saw.blogspot.com/2016/02/wait-for-it-counteduncounted-loops.html)。之所以 C2 历史上默认把计数 `int` 循环回边上的安全点轮询优化掉，是出于三重激进优化考量：
+在 HotSpot C2 编译器（`src/hotspot/share/opto/loopnode.cpp`）的抽象里，满足以下四个条件的循环会被归类为计数循环（Counted Loop）：循环归纳变量为 `int`（或 JDK 16+ 经 `JDK-8223051` 扩展后的 `long` [[16]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/c2_globals.hpp)）、步长（Stride）为编译期常量、边界条件在循环内不变、且退出比较为简单整数不等式 [[15]](https://psy-lob-saw.blogspot.com/2016/02/wait-for-it-counteduncounted-loops.html)。之所以 C2 历史上默认把计数 `int` 循环回边上的安全点轮询优化掉，是出于三重激进优化考量：
 
 1. **避免循环体内部寄存器溢出与 OopMap 膨胀**：一旦在最内层热点循环里放进安全点，C2 必须保证在轮询点所有活跃对象引用处于可重构的寄存器/栈槽状态，这会强行阻断循环不变量外提（LICM）和激进寄存器分配；
 2. **解锁循环展开（Loop Unrolling）与自动向量化（SuperWord SIMD）**：没有中途安全点打断，C2 可以把相邻 4 次或 8 次乘法合并成单条 AVX2/AVX-512 向量指令；
@@ -234,7 +234,7 @@ public static double dotProductIntLoop(double[] weights, double[] features, int 
 
 然而一旦业务代码把 `int` 循环跑到了 2 亿次（仍然远小于 `Integer.MAX_VALUE = 2,147,483,647`），这个乐观假设就彻底破产。在 `-XX:-UseCountedLoopSafepoints` 参数下，C2 编译产出的机器码从第 0 次迭代一路狂飙到第 200,000,000 次迭代，中间连一条 `test` 轮询指令都没有。此时哪怕 `VMThread` 早就把轮询页锁成了 `PROT_NONE`，`batch-scorer-3` 也完全看不见，255 条在线定价线程只能整整齐齐地陪它干等 1.83 秒。
 
-为了在不牺牲内层向量化性能的前提下根治这一顽疾，OpenJDK 在 `JDK-8186027` 中引入了极为精巧的 Loop Strip Mining（循环剥离挖掘）机制（在 JDK 10+ 配合 G1/ZGC/Shenandoah 默认开启 `-XX:+UseCountedLoopSafepoints` 与 `-XX:LoopStripMiningIter=1000`）[[4]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/) [[7]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)。C2 会自动把原本单层 2 亿次的计数循环改写为嵌套的双层结构：
+为了在不牺牲内层向量化性能的前提下根治这一顽疾，OpenJDK 在 `JDK-8186027` 中引入了极为精巧的 Loop Strip Mining（循环剥离挖掘）机制（在 JDK 10+ 配合 G1/ZGC/Shenandoah 默认开启 `-XX:+UseCountedLoopSafepoints` 与 `-XX:LoopStripMiningIter=1000`）[[11]](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/) [[8]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)。C2 会自动把原本单层 2 亿次的计数循环改写为嵌套的双层结构：
 
 ```java
 // C2 Loop Strip Mining 等价变换示意（LoopStripMiningIter = 1000）
@@ -250,7 +250,7 @@ for (int outer = 0; outer < n; ) {
 }
 ```
 
-这种双层切段设计堪称编译器工程的典范：内层 1000 次迭代依然完全自由地执行循环展开与 SIMD 向量化，吞吐损失几乎不可测（通常低于 0.5%）；而外层每 1000 次迭代就强行检查一次安全点，把最坏情况下的单线程 TTSP 从近 2 秒直接压缩到微秒量级。顺带一提，在 JDK 8 到 JDK 15 时代，很多性能文章曾建议「把循环变量从 `int` 改成 `long` 就能避开 TTSP 陷阱」，原理是当时的 C2 把 `long` 循环当作非计数循环，每次回边都保留安全点轮询；但自从 JDK 16 的 `JDK-8223051` 将 64 位 `long` 循环也纳入了 C2 计数循环与 Loop Strip Mining 体系后 [[8]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/c2_globals.hpp)，只要开启了 `-XX:-UseCountedLoopSafepoints`，连 `long` 循环也可能重新失去保护——因此治本之道永远是确保 `+UseCountedLoopSafepoints` 与合理的 `LoopStripMiningIter`，而不是靠 `int/long` 类型小技巧碰运气。
+这种双层切段设计堪称编译器工程的典范：内层 1000 次迭代依然完全自由地执行循环展开与 SIMD 向量化，吞吐损失几乎不可测（通常低于 0.5%）；而外层每 1000 次迭代就强行检查一次安全点，把最坏情况下的单线程 TTSP 从近 2 秒直接压缩到微秒量级。顺带一提，在 JDK 8 到 JDK 15 时代，很多性能文章曾建议「把循环变量从 `int` 改成 `long` 就能避开 TTSP 陷阱」，原理是当时的 C2 把 `long` 循环当作非计数循环，每次回边都保留安全点轮询；但自从 JDK 16 的 `JDK-8223051` 将 64 位 `long` 循环也纳入了 C2 计数循环与 Loop Strip Mining 体系后 [[16]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/c2_globals.hpp)，只要开启了 `-XX:-UseCountedLoopSafepoints`，连 `long` 循环也可能重新失去保护——因此治本之道永远是确保 `+UseCountedLoopSafepoints` 与合理的 `LoopStripMiningIter`，而不是靠 `int/long` 类型小技巧碰运气。
 
 ### 与 `tools/forensics.py jvm_ttsp_freeze` 逐项一致的定量复算
 
@@ -310,7 +310,7 @@ $$
 
 虽然本案的直接凶手是 `-XX:-UseCountedLoopSafepoints` 下的 C2 计数循环，但在更广泛的生产实践里，只要看到 `Reaching safepoint` 异常拉长，以下三类同样高发的 TTSP 诱因也必须纳入排查雷达：
 
-1. **`MappedByteBuffer` 或 `/tmp/hsperfdata` 触发磁盘主缺页与脏页回写**：当线程处于 `_thread_in_Java` 状态直接访问 `mmap` 映射的文件区域（包括 JVM 默认开启的性能统计共享内存 `/tmp/hsperfdata_<user>/<pid>`）时，如果恰逢内核刷脏页或磁盘队列拥塞，该线程会被卡在内核缺页处理路径上。由于它对外呈现的状态仍是 `_thread_in_Java` 而非 `_thread_in_native`，`VMThread` 会死等磁盘写回完成才能进入安全点，酿成数秒级全局冻屏 [[15]](https://www.evanjones.ca/jvm-mmap-pause.html)。
+1. **`MappedByteBuffer` 或 `/tmp/hsperfdata` 触发磁盘主缺页与脏页回写**：当线程处于 `_thread_in_Java` 状态直接访问 `mmap` 映射的文件区域（包括 JVM 默认开启的性能统计共享内存 `/tmp/hsperfdata_<user>/<pid>`）时，如果恰逢内核刷脏页或磁盘队列拥塞，该线程会被卡在内核缺页处理路径上。由于它对外呈现的状态仍是 `_thread_in_Java` 而非 `_thread_in_native`，`VMThread` 会死等磁盘写回完成才能进入安全点，酿成数秒级全局冻屏 [[9]](https://www.evanjones.ca/jvm-mmap-pause.html)。
 2. **JNI 临界区（`GetPrimitiveArrayCritical` / `GetStringCritical`）锁死 GC Locker**：部分压缩库（如旧版 `Deflater`/`Inflater` 处理超大字节数组）或第三方原生算法库会在进入 JNI 后申请临界区以阻止 GC 移动数组对象。如果某条线程在临界区内耗时数百毫秒，所有并发申请的 GC 安全点都会在 GC Locker 上排队僵持。
 3. **宿主机 CPU 过载或容器 cgroups 硬节流导致的调度饿死**：即便每一条循环都正确插入了安全点轮询指令，如果容器配额被抽干（如 `DBG-01` 中的 CFS 带宽节流）或者宿主机发生严重核抢占，某一条处于 `_thread_in_Java` 的线程可能被 OS 移出运行队列长达数十毫秒，无法向前推进那短短几条到达轮询页的机器指令，从而把 OS 调度抖动放大成 JVM 全局安全点停顿。
 
@@ -364,7 +364,7 @@ awk '/Reaching safepoint:/ {
 
 要让整个 Java 技术栈彻底免疫 TTSP 幽灵冻屏，需要在启动参数基线、日志与共享内存加固、计算架构隔离以及监控告警四条防线上同步收口：
 
-1. **JVM 参数红线与 JDK 17+ 安全默认值强制审计**。立即在 CI/CD 部署流水线与镜像校验规则中加入 JVM 参数黑名单扫描，严禁放行 `-XX:-UseCountedLoopSafepoints` 或将 `-XX:LoopStripMiningIter` 设为 0 或极大值。对所有 JDK 11/17/21 生产服务显式固化以下安全点基线组合 [[7]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp) [[9]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp) [[13]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)：
+1. **JVM 参数红线与 JDK 17+ 安全默认值强制审计**。立即在 CI/CD 部署流水线与镜像校验规则中加入 JVM 参数黑名单扫描，严禁放行 `-XX:-UseCountedLoopSafepoints` 或将 `-XX:LoopStripMiningIter` 设为 0 或极大值。对所有 JDK 11/17/21 生产服务显式固化以下安全点基线组合 [[8]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp) [[4]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp) [[6]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)：
 
 ```bash
 # 生产推荐 JVM 安全点可观测与防冻屏参数基线（JDK 17+）
@@ -376,9 +376,9 @@ awk '/Reaching safepoint:/ {
 -Xlog:gc*,safepoint=info:file=/var/log/pricing/gc.log:time,uptime,level,tags:filecount=10,filesize=50M
 ```
 
-其中 `-XX:SafepointTimeoutDelay=500` 把超时抓凶阈值从默认的 10000 ms 压低到 500 ms，确保任何半秒以上的迟到线程都会第一时间在日志里自报家门；在预发压测环境还可以额外叠加 `-XX:+AbortVMOnSafepointTimeout`（配合 `JDK-8219584` 向迟到线程发信号强制生成带完整寄存器与编译帧的 `hs_err` 文件 [[9]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)），但生产环境切忌盲目开启 `AbortVM`，以免偶发抖动直接把在线节点杀掉。
+其中 `-XX:SafepointTimeoutDelay=500` 把超时抓凶阈值从默认的 10000 ms 压低到 500 ms，确保任何半秒以上的迟到线程都会第一时间在日志里自报家门；在预发压测环境还可以额外叠加 `-XX:+AbortVMOnSafepointTimeout`（配合 `JDK-8219584` 向迟到线程发信号强制生成带完整寄存器与编译帧的 `hs_err` 文件 [[4]](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)），但生产环境切忌盲目开启 `AbortVM`，以免偶发抖动直接把在线节点杀掉。
 
-2. **统一日志异步化与消除 `hsperfdata` 磁盘缺页隐患**。上文特意加入了 JDK 17 引入的 `-Xlog:async`（配合 `-XX:AsyncLogBufferSize` 调整异步缓冲区），它把安全点与 GC 统一日志写入剥离到后台异步线程，防止在磁盘出现 I/O 毛刺时，安全点结束阶段写日志反过来拖慢 `VMThread` [[2]](https://openjdk.org/jeps/158) [[13]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)。此外，如果宿主机 `/tmp` 挂载在普通机械盘或高负载共享存储而非内存盘 `tmpfs` 上，建议同时挂载 `tmpfs` 到 `/tmp` 或显式配置 `-XX:+PerfDisableSharedMem`（权衡点：开启后 `jps`/`jstat` 将无法通过共享内存发现进程，需统一改用 `jcmd` 或 JMX 诊断），彻底根除 `hsperfdata` 脏页回写引发的 TTSP 长尾 [[15]](https://www.evanjones.ca/jvm-mmap-pause.html)。
+2. **统一日志异步化与消除 `hsperfdata` 磁盘缺页隐患**。上文特意加入了 JDK 17 引入的 `-Xlog:async`（配合 `-XX:AsyncLogBufferSize` 调整异步缓冲区），它把安全点与 GC 统一日志写入剥离到后台异步线程，防止在磁盘出现 I/O 毛刺时，安全点结束阶段写日志反过来拖慢 `VMThread` [[1]](https://openjdk.org/jeps/158) [[6]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)。此外，如果宿主机 `/tmp` 挂载在普通机械盘或高负载共享存储而非内存盘 `tmpfs` 上，建议同时挂载 `tmpfs` 到 `/tmp` 或显式配置 `-XX:+PerfDisableSharedMem`（权衡点：开启后 `jps`/`jstat` 将无法通过共享内存发现进程，需统一改用 `jcmd` 或 JMX 诊断），彻底根除 `hsperfdata` 脏页回写引发的 TTSP 长尾 [[9]](https://www.evanjones.ca/jvm-mmap-pause.html)。
 3. **批流异构负载分进程隔离与循环分段编码规范**。只要 `batch-scorer` 这类重 CPU 批量计算与毫秒级在线 RPC 共享同一个 JVM 实例，它们就天然共享同一个全局安全点爆炸半径——即便今天修好了计数循环，明天一次新的 JNI 原生库调用或超大堆外内存释放仍可能波及全部在线请求。长期架构演进上，应当将批量特征打分剥离至独立的离线/近线 Worker 进程（或独立 Pod 副本池），从物理进程边界上切断共享安全点传导；同时在代码评审清单中明确要求，凡迭代次数可能突破百万级的数值计算循环，应当采用分块（Chunked）矩阵计算或 Java Vector API，兼顾缓存局部性与可控中断粒度。
 4. **填补可观测性盲区：把 `Reaching safepoint` 纳入一线 SLO 告警**。不要再把 `GarbageCollectorMXBean` 当作 JVM 停顿的全部真相。在 Prometheus 监控体系中，应当通过轻量化日志导出器（解析 `safepoint=info` 行中的 `Reaching safepoint` 与 `Total`）或基于 JDK Flight Recorder（JFR）事件流持续订阅 `jdk.SafepointBegin` 与 `jdk.SafepointStateSynchronization`，单独暴露 `jvm_safepoint_ttsp_seconds` 与 `jvm_safepoint_total_pause_seconds` 指标，并配置前置告警：
 
@@ -413,37 +413,37 @@ and
 
 ## 参考文献
 
-[1] OpenJDK JEP 312. Thread-Local Handshakes (Per-Thread Safepoint Polling and Non-Global Callbacks). (https://openjdk.org/jeps/312)
+[1] OpenJDK JEP 158. Unified JVM Logging (`-Xlog:safepoint`, Tag Selection, and Asynchronous Logging Evolution). [https://openjdk.org/jeps/158](https://openjdk.org/jeps/158)
 
-[2] OpenJDK JEP 158. Unified JVM Logging (`-Xlog:safepoint`, Tag Selection, and Asynchronous Logging Evolution). (https://openjdk.org/jeps/158)
+[2] OpenJDK JEP 271. Unified GC Logging (`-Xlog:gc*` Pause Phase Breakdown). [https://openjdk.org/jeps/271](https://openjdk.org/jeps/271)
 
-[3] OpenJDK JEP 271. Unified GC Logging (`-Xlog:gc*` Pause Phase Breakdown). (https://openjdk.org/jeps/271)
+[3] Oracle JDK 21 Documentation. Garbage-First (G1) Garbage Collector Tuning Guide (Young/Mixed Evacuation Pauses and Evacuation Failure). [https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)
 
-[4] Aleksey Shipilëv. JVM Anatomy Quark #22: Safepoint Polls (Polling Page Trap, Thread-Local Handshakes, and Loop Strip Mining). (https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/)
+[4] OpenJDK Bug System. JDK-8219584: Try to dump error file by thread which causes safepoint timeout. [https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)
 
-[5] Nitsan Wakart. Safepoints: Meaning, Side Effects and Overheads. (https://psy-lob-saw.blogspot.com/2015/12/safepoints.html)
+[5] OpenJDK HotSpot Source Code. `src/hotspot/share/runtime/safepoint.cpp` (`SafepointSynchronize::begin` and TTSP Synchronization Loop). [https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)
 
-[6] Nitsan Wakart. Wait For It: Counted/Uncounted Loops, Safepoints and OSR Compilation. (https://psy-lob-saw.blogspot.com/2016/02/wait-for-it-counteduncounted-loops.html)
+[6] Oracle JDK 21 Documentation. The `java` Command (`-Xlog`, `-XX:SafepointTimeout`, and JIT Compiler Flags). [https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)
 
-[7] OpenJDK Bug System. JDK-8186027: C2: loop strip mining (`-XX:+UseCountedLoopSafepoints` and `-XX:LoopStripMiningIter`). (https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)
+[7] Oracle JDK 21 Documentation. The `jcmd` Command (`VM.flags`, `VM.log`, and `Compiler.codecache` Live Diagnostics). [https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)
 
-[8] OpenJDK Bug System. JDK-8223051: Support loops with long (64b) trip counts in C2 Loop Strip Mining. (https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/c2_globals.hpp)
+[8] OpenJDK Bug System. JDK-8186027: C2: loop strip mining (`-XX:+UseCountedLoopSafepoints` and `-XX:LoopStripMiningIter`). [https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/loopnode.cpp)
 
-[9] OpenJDK Bug System. JDK-8219584: Try to dump error file by thread which causes safepoint timeout. (https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)
+[9] Evan Jones. The Four Month Bug: JVM Statistics Cause Garbage Collection Pauses (`hsperfdata` mmap and Disk I/O TTSP Stalls). [https://www.evanjones.ca/jvm-mmap-pause.html](https://www.evanjones.ca/jvm-mmap-pause.html)
 
-[10] OpenJDK HotSpot Source Code. `src/hotspot/share/runtime/safepoint.cpp` (`SafepointSynchronize::begin` and TTSP Synchronization Loop). (https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp)
+[10] Oracle JDK 21 API Specification. `java.lang.management.GarbageCollectorMXBean` (GC Pause Accounting Boundary). [https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html)
 
-[11] Oracle JDK 21 Documentation. Garbage-First (G1) Garbage Collector Tuning Guide (Young/Mixed Evacuation Pauses and Evacuation Failure). (https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)
+[11] Aleksey Shipilëv. JVM Anatomy Quark #22: Safepoint Polls (Polling Page Trap, Thread-Local Handshakes, and Loop Strip Mining). [https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/](https://shipilev.net/jvm/anatomy-quarks/22-safepoint-polls/)
 
-[12] Oracle JDK 21 API Specification. `java.lang.management.GarbageCollectorMXBean` (GC Pause Accounting Boundary). (https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html)
+[12] Andrei Pangin & Contributors. `async-profiler` — Low-Overhead Sampling CPU and Wall-Clock Profiler for Java (Safepoint-Bias-Free Profiling). [https://github.com/async-profiler/async-profiler](https://github.com/async-profiler/async-profiler)
 
-[13] Oracle JDK 21 Documentation. The `java` Command (`-Xlog`, `-XX:SafepointTimeout`, and JIT Compiler Flags). (https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)
+[13] Nitsan Wakart. Safepoints: Meaning, Side Effects and Overheads. [https://psy-lob-saw.blogspot.com/2015/12/safepoints.html](https://psy-lob-saw.blogspot.com/2015/12/safepoints.html)
 
-[14] Oracle JDK 21 Documentation. The `jcmd` Command (`VM.flags`, `VM.log`, and `Compiler.codecache` Live Diagnostics). (https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)
+[14] OpenJDK JEP 312. Thread-Local Handshakes (Per-Thread Safepoint Polling and Non-Global Callbacks). [https://openjdk.org/jeps/312](https://openjdk.org/jeps/312)
 
-[15] Evan Jones. The Four Month Bug: JVM Statistics Cause Garbage Collection Pauses (`hsperfdata` mmap and Disk I/O TTSP Stalls). (https://www.evanjones.ca/jvm-mmap-pause.html)
+[15] Nitsan Wakart. Wait For It: Counted/Uncounted Loops, Safepoints and OSR Compilation. [https://psy-lob-saw.blogspot.com/2016/02/wait-for-it-counteduncounted-loops.html](https://psy-lob-saw.blogspot.com/2016/02/wait-for-it-counteduncounted-loops.html)
 
-[16] Andrei Pangin & Contributors. `async-profiler` — Low-Overhead Sampling CPU and Wall-Clock Profiler for Java (Safepoint-Bias-Free Profiling). (https://github.com/async-profiler/async-profiler)
+[16] OpenJDK Bug System. JDK-8223051: Support loops with long (64b) trip counts in C2 Loop Strip Mining. [https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/c2_globals.hpp](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/opto/c2_globals.hpp)
 
 ---
 

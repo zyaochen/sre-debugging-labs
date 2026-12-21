@@ -30,7 +30,7 @@ vllm:gpu_prefix_cache_hit_rate 0.114  # baseline 0.78
 vllm:num_requests_waiting 64
 ```
 
-这四行纯文本已经把推理引擎内部的窒息状态刻画得清清楚楚。第一行 `vllm:gpu_cache_usage_perc 0.994` 表示 GPU 显存中划给 PagedAttention 的物理 KV Block 池已被活跃序列（引用计数大于 0）占满 99.4%，剩余可用空闲块不到千分之六 [[1]](https://docs.vllm.ai/en/latest/design/metrics.html) [[3]](https://docs.vllm.ai/en/latest/design/paged_attention.html)。第二行 `vllm:num_preemptions_total 1884`（当前增量速率为每分钟新增 94 次，即每秒约 1.57 次）是致命的异常红灯：在健康运行的 vLLM 集群里，该计数器应当长期保持为 0 或极低偶发值，持续以近百次每分钟攀升意味着调度器已经失控。第三行 `vllm:gpu_prefix_cache_hit_rate 0.114` 与基线 0.78 形成触目惊心的 66.6 个百分点落差，提示此前依赖共享 System Prompt 的显存复用红利几乎荡然无存 [[2]](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html)。第四行 `vllm:num_requests_waiting 64` 表明有 64 个新到达的推理请求卡在入口调度队列里，连首轮 Prefill 计算都尚未排上号。
+这四行纯文本已经把推理引擎内部的窒息状态刻画得清清楚楚。第一行 `vllm:gpu_cache_usage_perc 0.994` 表示 GPU 显存中划给 PagedAttention 的物理 KV Block 池已被活跃序列（引用计数大于 0）占满 99.4%，剩余可用空闲块不到千分之六 [[1]](https://docs.vllm.ai/en/latest/design/metrics.html) [[2]](https://docs.vllm.ai/en/latest/design/paged_attention.html)。第二行 `vllm:num_preemptions_total 1884`（当前增量速率为每分钟新增 94 次，即每秒约 1.57 次）是致命的异常红灯：在健康运行的 vLLM 集群里，该计数器应当长期保持为 0 或极低偶发值，持续以近百次每分钟攀升意味着调度器已经失控。第三行 `vllm:gpu_prefix_cache_hit_rate 0.114` 与基线 0.78 形成触目惊心的 66.6 个百分点落差，提示此前依赖共享 System Prompt 的显存复用红利几乎荡然无存 [[3]](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html)。第四行 `vllm:num_requests_waiting 64` 表明有 64 个新到达的推理请求卡在入口调度队列里，连首轮 Prefill 计算都尚未排上号。
 
 第二组快照采自故障节点上的 vLLM 引擎运行日志，截取最近三条包含并发队列状态、抢占告警与实时 Token 吞吐的记录 [[4]](https://docs.vllm.ai/en/latest/configuration/optimization.html) [[5]](https://docs.vllm.ai/en/latest/configuration/engine_args.html)：
 
@@ -41,7 +41,7 @@ WARN Sequence group req-99412 preempted by recomputation (4096 prompt tokens evi
 INFO Avg prompt throughput: 18400 tok/s, Avg generation throughput: 912 tok/s
 ```
 
-日志三行输出与第一组 `/metrics` 指标严丝合缝地互证。第一行展示了调度器三个核心队列的实时截面：当前正在 GPU 上参与 Continuous Batching（连续批处理）的活跃请求为 48 个（`Running: 48 reqs`），已被换出至主机内存等待恢复的请求为 19 个（`Swapped: 19 reqs`），排队等待首次准入的请求为 64 个（`Pending: 64 reqs`），GPU KV Cache 利用率 99.4% [[13]](https://www.usenix.org/conference/osdi22/presentation/yu)。第二行 `WARN` 日志直接抓获了现场作案瞬间：序列组 `req-99412` 因显存块耗尽被强制驱逐，采用了 `recomputation`（重算）抢占策略，其已经完成 Prefill 的 4096 个 prompt token 对应的 KV Cache 被整批丢弃，稍后重新入队时必须从头再算一遍 [[7]](https://arxiv.org/abs/2309.06180)。第三行给出了极具迷惑性的吞吐表象：平均 Prompt 吞吐高达 18400 tok/s，平均生成（Decode）吞吐为 912 tok/s（折合 48 个运行请求平均每个仅 19.0 tok/s）。表面上看 GPU 吞吐跑得很满，实则 18400 tok/s 里掺杂了大量无效的重复计算。
+日志三行输出与第一组 `/metrics` 指标严丝合缝地互证。第一行展示了调度器三个核心队列的实时截面：当前正在 GPU 上参与 Continuous Batching（连续批处理）的活跃请求为 48 个（`Running: 48 reqs`），已被换出至主机内存等待恢复的请求为 19 个（`Swapped: 19 reqs`），排队等待首次准入的请求为 64 个（`Pending: 64 reqs`），GPU KV Cache 利用率 99.4% [[6]](https://www.usenix.org/conference/osdi22/presentation/yu)。第二行 `WARN` 日志直接抓获了现场作案瞬间：序列组 `req-99412` 因显存块耗尽被强制驱逐，采用了 `recomputation`（重算）抢占策略，其已经完成 Prefill 的 4096 个 prompt token 对应的 KV Cache 被整批丢弃，稍后重新入队时必须从头再算一遍 [[7]](https://arxiv.org/abs/2309.06180)。第三行给出了极具迷惑性的吞吐表象：平均 Prompt 吞吐高达 18400 tok/s，平均生成（Decode）吞吐为 912 tok/s（折合 48 个运行请求平均每个仅 19.0 tok/s）。表面上看 GPU 吞吐跑得很满，实则 18400 tok/s 里掺杂了大量无效的重复计算。
 
 第三组快照来自基础设施监控最常依赖的 `nvidia-smi` 硬件层查询，展示单张 80 GiB 显存级加速卡的显存占用与核心利用率：
 
@@ -60,7 +60,7 @@ $ nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv,n
 
 - **干扰假线索一（RH-1）：模型权重重新加载或 CUDA Graph 编译冷启动拖慢首字延迟**。线上推理服务突然出现 2 秒以上 TTFT 尖刺时，工程师常怀疑 Pod 发生静默 OOMKill、健康探针踢出或 GPU 驱动重置，使部分实例在后台重新加载 70B 权重或重跑 CUDA Graph 捕获。然而，这一假说经不起基础生命周期核对：故障实例已连续稳定运行 11 天零重启，模型权重与预捕获的 CUDA Graph 全程常驻显存，延迟拐点精确同步于 `vllm:gpu_cache_usage_perc` 触及 99.4% 的瞬间。
 - **干扰假线索二（RH-2）：QPS 增长 15.4% 越过 GPU 物理算力上限，必须紧急线性扩容 2 倍集群**。这是现场最具煽动性的误判。`nvidia-smi` 显示 GPU 利用率 98%，引擎日志里 `Avg prompt throughput` 高达 18400 tok/s，容易让人以为每张卡都在满负荷产出有效结果。实际上，18400 tok/s 中有近三分之一（6417 tok/s）在反复重算被驱逐请求的 4096 个 Prompt Token，前缀缓存失配又令原本只需算 22% 增量的新请求被迫全量重算 88.6% 的 Prompt。GPU 确实忙到 98%，却是在原地空转。此刻盲目扩容 2 倍 GPU，既浪费昂贵算力成本，也掩盖上游 SDK 破坏前缀缓存的缺陷。
-- **干扰假线索三（RH-3）：`nvidia-smi` 显示 78920 / 81920 MiB 误导为显存泄漏或 OOM 边缘**。熟悉常规 PyTorch 训练的值班人员看到单卡显存占到 96.3%，会本能地怀疑显存泄漏、碎片化或即将 CUDA OOM。但 vLLM 基于 PagedAttention 采用启动期一次性预分配策略 [[3]](https://docs.vllm.ai/en/latest/design/paged_attention.html) [[4]](https://docs.vllm.ai/en/latest/configuration/optimization.html)：加载权重并完成试跑后，引擎按 `gpu_memory_utilization`（生产常配 0.90 至 0.95）将剩余显存全部划归物理 KV Block 池，叠加 CUDA 上下文与 NCCL 缓冲，即使凌晨 QPS 只有 1，`nvidia-smi` 仍恒定在 78920 MiB。该读数对 vLLM 真实并发水位完全失明，将其误判为泄漏而重启释放显存，是最危险的误操作。
+- **干扰假线索三（RH-3）：`nvidia-smi` 显示 78920 / 81920 MiB 误导为显存泄漏或 OOM 边缘**。熟悉常规 PyTorch 训练的值班人员看到单卡显存占到 96.3%，会本能地怀疑显存泄漏、碎片化或即将 CUDA OOM。但 vLLM 基于 PagedAttention 采用启动期一次性预分配策略 [[2]](https://docs.vllm.ai/en/latest/design/paged_attention.html) [[4]](https://docs.vllm.ai/en/latest/configuration/optimization.html)：加载权重并完成试跑后，引擎按 `gpu_memory_utilization`（生产常配 0.90 至 0.95）将剩余显存全部划归物理 KV Block 池，叠加 CUDA 上下文与 NCCL 缓冲，即使凌晨 QPS 只有 1，`nvidia-smi` 仍恒定在 78920 MiB。该读数对 vLLM 真实并发水位完全失明，将其误判为泄漏而重启释放显存，是最危险的误操作。
 
 ## 1 分钟止血与现场保全
 
@@ -178,7 +178,7 @@ grep -c 'preempted by recomputation' "$OUT/vllm_engine_tail.log"
 
 ### 1. Llama-3-70B GQA KV Cache 显存精算与 TP 分片拓扑
 
-在 Transformer 自回归推理中，模型每处理一个输入或输出 Token，都必须在全部 $`L`$ 层缓存该位置的 Key（K）与 Value（V）张量，避免后续生成每步重复计算历史注意力 [[7]](https://arxiv.org/abs/2309.06180)。Llama-3-70B 采用分组查询注意力（GQA，Grouped-Query Attention）架构以压缩 KV 显存足迹：总层数 $`L = 80`$，查询头数 $`n_{\text{heads}} = 64`$，但 KV 头数压缩为 $`n_{\text{kv\_heads}} = 8`$（每 8 个查询头共享 1 组 KV 头），单头维度 $`d_{\text{head}} = 128`$ [[14]](https://arxiv.org/abs/2305.13245) [[15]](https://arxiv.org/abs/2407.21783)。在生产标准 BF16（每元素占 $`b_{\text{dtype}} = 2`$ 字节）精度下，单个 Token 在全模型维度上的 KV Cache 精确体积为：
+在 Transformer 自回归推理中，模型每处理一个输入或输出 Token，都必须在全部 $`L`$ 层缓存该位置的 Key（K）与 Value（V）张量，避免后续生成每步重复计算历史注意力 [[7]](https://arxiv.org/abs/2309.06180)。Llama-3-70B 采用分组查询注意力（GQA，Grouped-Query Attention）架构以压缩 KV 显存足迹：总层数 $`L = 80`$，查询头数 $`n_{\text{heads}} = 64`$，但 KV 头数压缩为 $`n_{\text{kv\_heads}} = 8`$（每 8 个查询头共享 1 组 KV 头），单头维度 $`d_{\text{head}} = 128`$ [[8]](https://arxiv.org/abs/2305.13245) [[9]](https://arxiv.org/abs/2407.21783)。在生产标准 BF16（每元素占 $`b_{\text{dtype}} = 2`$ 字节）精度下，单个 Token 在全模型维度上的 KV Cache 精确体积为：
 
 $$
 \text{KV}_{\text{token}} = 2 \times L \times n_{\text{kv\_heads}} \times d_{\text{head}} \times b_{\text{dtype}}
@@ -215,9 +215,9 @@ $$
 
 ### 2. PagedAttention 块表与 APC 链式块哈希崩塌机理
 
-传统推理框架为每个请求按最大上下文长度连续预留显存，造成 60%–80% 的内部碎片浪费；vLLM 引入 PagedAttention，借鉴操作系统虚拟内存分页思想，将逻辑序列切分为固定 16 Token 的逻辑块，通过 Block Table 映射到非连续的物理 KV Block，从而将碎片率压低至 4% 以内 [[3]](https://docs.vllm.ai/en/latest/design/paged_attention.html) [[7]](https://arxiv.org/abs/2309.06180) [[8]](https://blog.vllm.ai/2023/06/20/vllm.html)。
+传统推理框架为每个请求按最大上下文长度连续预留显存，造成 60%–80% 的内部碎片浪费；vLLM 引入 PagedAttention，借鉴操作系统虚拟内存分页思想，将逻辑序列切分为固定 16 Token 的逻辑块，通过 Block Table 映射到非连续的物理 KV Block，从而将碎片率压低至 4% 以内 [[2]](https://docs.vllm.ai/en/latest/design/paged_attention.html) [[7]](https://arxiv.org/abs/2309.06180) [[10]](https://blog.vllm.ai/2023/06/20/vllm.html)。
 
-在此基础上开启 Automatic Prefix Caching（`--enable-prefix-caching`）后，vLLM 为每个填满 16 Token 的物理块计算一个唯一哈希键，并维护基于引用计数（`ref_cnt`）与 LRU 淘汰机制的全局块缓存表 [[2]](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html)。关键在于，Transformer 解码器采用因果掩码自注意力（Causal Self-Attention），第 $`t`$ 个 Token 生成的 Key 和 Value 向量在数学上严格依赖前面所有 $`0 \dots t-1`$ 个 Token 的隐藏状态。如果仅对当前块内部的 16 个 Token 独立求哈希，不同前文后的相同后缀将会产生完全错误的注意力输出。因此，vLLM 的 APC 必须采用密码学式的链式块哈希（Block Hash Chaining）[[2]](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html)：
+在此基础上开启 Automatic Prefix Caching（`--enable-prefix-caching`）后，vLLM 为每个填满 16 Token 的物理块计算一个唯一哈希键，并维护基于引用计数（`ref_cnt`）与 LRU 淘汰机制的全局块缓存表 [[3]](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html)。关键在于，Transformer 解码器采用因果掩码自注意力（Causal Self-Attention），第 $`t`$ 个 Token 生成的 Key 和 Value 向量在数学上严格依赖前面所有 $`0 \dots t-1`$ 个 Token 的隐藏状态。如果仅对当前块内部的 16 个 Token 独立求哈希，不同前文后的相同后缀将会产生完全错误的注意力输出。因此，vLLM 的 APC 必须采用密码学式的链式块哈希（Block Hash Chaining）[[3]](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html)：
 
 $$
 H_0 = \text{Hash}\bigl(\text{None},\ \text{Tokens}_{0..15},\ \text{extra\_keys}\bigr), \qquad
@@ -253,7 +253,7 @@ $$
 
 ### 3. Preemption 重算正反馈循环（RECOMPUTE vs SWAP）与 TTFT 12.5 倍悬崖推导
 
-传统批处理系统遇到内存不足顶多拒绝新请求（排队），但大语言模型推理具有独特的「在途显存动态膨胀」物理特性：每一个正在 `Running` 队列里执行 Decode 的请求，每生成一个新 Token 就要往自己的 KV Cache 尾部追加 320 KiB，每生成满 16 个 Token 就必须向 Block Allocator 申请一个新的物理 Block [[3]](https://docs.vllm.ai/en/latest/design/paged_attention.html) [[7]](https://arxiv.org/abs/2309.06180)。当 48 个正在运行的请求同时把 `gpu_cache_usage_perc` 顶到 99.4%，物理空闲块彻底归零，此时哪怕拒绝所有新请求，正在运行中的 48 个老请求也会因为申请不到下一个物理 Block 而集体死锁。
+传统批处理系统遇到内存不足顶多拒绝新请求（排队），但大语言模型推理具有独特的「在途显存动态膨胀」物理特性：每一个正在 `Running` 队列里执行 Decode 的请求，每生成一个新 Token 就要往自己的 KV Cache 尾部追加 320 KiB，每生成满 16 个 Token 就必须向 Block Allocator 申请一个新的物理 Block [[2]](https://docs.vllm.ai/en/latest/design/paged_attention.html) [[7]](https://arxiv.org/abs/2309.06180)。当 48 个正在运行的请求同时把 `gpu_cache_usage_perc` 顶到 99.4%，物理空闲块彻底归零，此时哪怕拒绝所有新请求，正在运行中的 48 个老请求也会因为申请不到下一个物理 Block 而集体死锁。
 
 为了打破显存死锁，vLLM 调度器在 `_schedule_running` 阶段强制触发抢占（Preemption），按后进先出（LIFO）顺序挑出最近入队的序列组（如快照 [2] 中的 `req-99412`）将其踢出 `Running` 队列，回收它的全部物理 KV Block 供更早接近完成的序列继续 Decode [[7]](https://arxiv.org/abs/2309.06180)。vLLM 提供两种抢占模式，各自带有截然不同的系统代价 [[5]](https://docs.vllm.ai/en/latest/configuration/engine_args.html) [[7]](https://arxiv.org/abs/2309.06180)：
 
@@ -306,8 +306,8 @@ $$
 
 理解了上述机理，就能看清现代大模型推理调度领域两项关键架构演进——Chunked Prefill（分块预填充）与 Prefill-Decode Disaggregation（PD 分离）——在本次故障中的真实作用与能力边界：
 
-- **Chunked Prefill（Sarathi-Serve / vLLM `enable_chunked_prefill`）**：传统 vLLM 迭代级调度在某个 Step 插入一条 4096 Token 的长 Prefill（尤其是重算 Prefill）时，会独占整个 GPU 算力数十至上百毫秒，导致同批 48 个正在 Decode 的请求集体卡顿（Generation Stall）[[12]](https://arxiv.org/abs/2403.02310)。启用 Chunked Prefill 后，调度器将长 Prompt 按固定 Token 预算（如 `max_num_batched_tokens = 2048` 或 `1024`）切成小块，并与正在运行的 Decode Token 拼入同一批混合执行（Piggybacking），既平滑了 TPOT 抖动，又避免了大 Prefill 瞬时冲击显存与延迟 [[4]](https://docs.vllm.ai/en/latest/configuration/optimization.html) [[12]](https://arxiv.org/abs/2403.02310)。但必须明确，Chunked Prefill 解决的是「算力互扰」，并不能凭空变出物理 KV 显存；当 Prefix 失配把有效 KV 推至 99.4% 时，它依然无法阻止抢占发生。
-- **Prefill-Decode 分离（DistServe / vLLM Disaggregated Prefilling）**：Prefill 是典型的计算密集型（Compute-Bound）阶段，看重 TTFT；Decode 是典型的访存带宽密集型（Memory-Bandwidth-Bound）阶段，看重 TPOT [[11]](https://arxiv.org/abs/2401.09670)。将两者拆部署在不同 GPU 节点池（P 节点算完首字后经 RDMA/NVLink 异步将 KV Cache 传给 D 节点继续生成），能从根源上隔离两类负载的算力干扰与并行策略冲突 [[6]](https://docs.vllm.ai/en/latest/features/disagg_prefill.html) [[11]](https://arxiv.org/abs/2401.09670)。不过在 PD 分离架构下，如果上游 SDK 破坏了 Prefix Cache，P 节点池的 Prefill 算力需求和跨机传输的 KV 字节总量同样会瞬间暴涨数倍，因此「静态前缀规范」在任何架构下都是不可替代的第一道防线。
+- **Chunked Prefill（Sarathi-Serve / vLLM `enable_chunked_prefill`）**：传统 vLLM 迭代级调度在某个 Step 插入一条 4096 Token 的长 Prefill（尤其是重算 Prefill）时，会独占整个 GPU 算力数十至上百毫秒，导致同批 48 个正在 Decode 的请求集体卡顿（Generation Stall）[[11]](https://arxiv.org/abs/2403.02310)。启用 Chunked Prefill 后，调度器将长 Prompt 按固定 Token 预算（如 `max_num_batched_tokens = 2048` 或 `1024`）切成小块，并与正在运行的 Decode Token 拼入同一批混合执行（Piggybacking），既平滑了 TPOT 抖动，又避免了大 Prefill 瞬时冲击显存与延迟 [[4]](https://docs.vllm.ai/en/latest/configuration/optimization.html) [[11]](https://arxiv.org/abs/2403.02310)。但必须明确，Chunked Prefill 解决的是「算力互扰」，并不能凭空变出物理 KV 显存；当 Prefix 失配把有效 KV 推至 99.4% 时，它依然无法阻止抢占发生。
+- **Prefill-Decode 分离（DistServe / vLLM Disaggregated Prefilling）**：Prefill 是典型的计算密集型（Compute-Bound）阶段，看重 TTFT；Decode 是典型的访存带宽密集型（Memory-Bandwidth-Bound）阶段，看重 TPOT [[12]](https://arxiv.org/abs/2401.09670)。将两者拆部署在不同 GPU 节点池（P 节点算完首字后经 RDMA/NVLink 异步将 KV Cache 传给 D 节点继续生成），能从根源上隔离两类负载的算力干扰与并行策略冲突 [[13]](https://docs.vllm.ai/en/latest/features/disagg_prefill.html) [[12]](https://arxiv.org/abs/2401.09670)。不过在 PD 分离架构下，如果上游 SDK 破坏了 Prefix Cache，P 节点池的 Prefill 算力需求和跨机传输的 KV 字节总量同样会瞬间暴涨数倍，因此「静态前缀规范」在任何架构下都是不可替代的第一道防线。
 
 ### 5. 解读 `fig-05.svg` 写实取证波形
 
@@ -360,7 +360,7 @@ awk '
 
 要彻底根除同类 KV Cache 悬崖事故，需要同时在可观测性告警、Prompt 工程规范、推理路由层与引擎架构四条战线建立纵深防线。
 
-1. **建立跑在 TTFT 悬崖之前的三级 Prometheus 前置告警**：回顾 `fig-05.svg` 波形可以发现，当 QPS 处于 24 至 26 的前夜期时，TTFT 依然稳在 185–200 ms 绿区，但 KV Cache 早已越过 75%–82%，Prefix 命中率更是提前 13 分钟就跌穿了底线。遵循高信噪比饱和度告警原则 [[1]](https://docs.vllm.ai/en/latest/design/metrics.html) [[16]](https://prometheus.io/docs/practices/alerting/)，应在 Prometheus 中立刻部署以下三条前置告警，让预警提前至少 10 分钟响在抢占爆发之前：
+1. **建立跑在 TTFT 悬崖之前的三级 Prometheus 前置告警**：回顾 `fig-05.svg` 波形可以发现，当 QPS 处于 24 至 26 的前夜期时，TTFT 依然稳在 185–200 ms 绿区，但 KV Cache 早已越过 75%–82%，Prefix 命中率更是提前 13 分钟就跌穿了底线。遵循高信噪比饱和度告警原则 [[1]](https://docs.vllm.ai/en/latest/design/metrics.html) [[14]](https://prometheus.io/docs/practices/alerting/)，应在 Prometheus 中立刻部署以下三条前置告警，让预警提前至少 10 分钟响在抢占爆发之前：
 
 ```promql
 # 告警 1（早期预警 P2）：GPU KV Cache 水位连续 3 分钟超过 85%，进入相变前夜区
@@ -377,8 +377,8 @@ sum by (cluster, pod) (rate(vllm:num_preemptions_total[1m])) * 60 > 1
 ```
 
 2. **Prompt 模板缓存卫生规范与 CI 静态前缀校验**：在全团队的 LLM SDK 与 Prompt 模板仓库推行强制结构约定——严格遵守「静态在前、动态在后」原则：不可变的全局 System Prompt、工具 JSON Schema、少样本示例（Few-Shot）必须固定排在消息序列最前方，并尽量按 `block_size = 16` tokens 对齐边界；所有请求级动态变量（精确时间戳、`trace_id`、随机盐、用户个性化画像、实时检索 RAG 片段）一律后置到最后一条 `user` 消息尾部。若业务必须在系统指令里传递日期，统一截断到天或小时粒度（例如仅写 `2026-09-10`），避免逐秒或逐毫秒抖动。在 CI 流水线中对所有 Prompt 模板变更增加「连续两次渲染前 256 字节一致性检查」，从代码合入阶段就把首部动态字段挡在生产环境之外。
-3. **推理网关升级为 KV-Cache 感知的 Prefix 亲和路由**：即使上游 Prompt 完全符合静态前缀规范，如果集群前端仍然使用传统的轮询（Round-Robin）或随机负载均衡，包含不同业务模板、多轮对话历史或长文档上下文的请求会被均匀打散到后端几十台 vLLM 实例上，导致每台实例都要重复保存同一套前缀并反复淘汰冷块，单机命中率被稀释为 $`1/N`$。生产规模达到 4 实例以上时，应当在推理网关层引入 Prefix-Aware Routing（前缀亲和路由，例如按 System Prompt + 会话前缀做一致性哈希粘滞，并叠加实时 `gpu_cache_usage_perc` 与 `num_requests_waiting` 负载因子防止热点单机打满）。类似的思想在 SGLang 的 RadixAttention 前缀树缓存与缓存感知路由器中亦得到了充分验证 [[9]](https://arxiv.org/abs/2312.07104) [[10]](https://lmsys.org/blog/2024-01-17-sglang/)。
-4. **推理引擎精细化参数治理与 PD 分离演进**：在单实例引擎层，明确开启 `--enable-prefix-caching` 与 `--enable-chunked-prefill`，根据压测拐点合理收紧 `--max-num-seqs` 与 `--max-num-batched-tokens`，在保证高吞吐的同时为突发长请求保留 10%–15% 的物理 KV 块安全缓冲；若确认业务以极长上下文为主且显存吃紧，可进一步评估经过精度回归验证的 FP8 KV Cache 量化（`--kv-cache-dtype fp8`），直接将单 Token KV 体积从 320 KiB 砍半至 160 KiB，令同卡容量翻倍 [[4]](https://docs.vllm.ai/en/latest/configuration/optimization.html) [[5]](https://docs.vllm.ai/en/latest/configuration/engine_args.html)。对于百卡级以上核心在线集群，则逐步向 Prefill-Decode 分离架构演进，分别按 TTFT 与 TPOT SLO 独立扩缩容 P 池与 D 池，彻底斩断长 Prefill 对在途 Decode 的干扰 [[6]](https://docs.vllm.ai/en/latest/features/disagg_prefill.html) [[11]](https://arxiv.org/abs/2401.09670)。
+3. **推理网关升级为 KV-Cache 感知的 Prefix 亲和路由**：即使上游 Prompt 完全符合静态前缀规范，如果集群前端仍然使用传统的轮询（Round-Robin）或随机负载均衡，包含不同业务模板、多轮对话历史或长文档上下文的请求会被均匀打散到后端几十台 vLLM 实例上，导致每台实例都要重复保存同一套前缀并反复淘汰冷块，单机命中率被稀释为 $`1/N`$。生产规模达到 4 实例以上时，应当在推理网关层引入 Prefix-Aware Routing（前缀亲和路由，例如按 System Prompt + 会话前缀做一致性哈希粘滞，并叠加实时 `gpu_cache_usage_perc` 与 `num_requests_waiting` 负载因子防止热点单机打满）。类似的思想在 SGLang 的 RadixAttention 前缀树缓存与缓存感知路由器中亦得到了充分验证 [[15]](https://arxiv.org/abs/2312.07104) [[16]](https://lmsys.org/blog/2024-01-17-sglang/)。
+4. **推理引擎精细化参数治理与 PD 分离演进**：在单实例引擎层，明确开启 `--enable-prefix-caching` 与 `--enable-chunked-prefill`，根据压测拐点合理收紧 `--max-num-seqs` 与 `--max-num-batched-tokens`，在保证高吞吐的同时为突发长请求保留 10%–15% 的物理 KV 块安全缓冲；若确认业务以极长上下文为主且显存吃紧，可进一步评估经过精度回归验证的 FP8 KV Cache 量化（`--kv-cache-dtype fp8`），直接将单 Token KV 体积从 320 KiB 砍半至 160 KiB，令同卡容量翻倍 [[4]](https://docs.vllm.ai/en/latest/configuration/optimization.html) [[5]](https://docs.vllm.ai/en/latest/configuration/engine_args.html)。对于百卡级以上核心在线集群，则逐步向 Prefill-Decode 分离架构演进，分别按 TTFT 与 TPOT SLO 独立扩缩容 P 池与 D 池，彻底斩断长 Prefill 对在途 Decode 的干扰 [[13]](https://docs.vllm.ai/en/latest/features/disagg_prefill.html) [[12]](https://arxiv.org/abs/2401.09670)。
 
 ### 跨书深度原理回链
 
@@ -392,37 +392,37 @@ sum by (cluster, pod) (rate(vllm:num_preemptions_total[1m])) * 60 > 1
 
 ## 参考文献
 
-[1] vLLM Documentation. Metrics (Production Prometheus Metrics: `gpu_cache_usage_perc`, `num_preemptions_total`, `gpu_prefix_cache_hit_rate`, `num_requests_waiting`). (https://docs.vllm.ai/en/latest/design/metrics.html)
+[1] vLLM Documentation. Metrics (Production Prometheus Metrics: `gpu_cache_usage_perc`, `num_preemptions_total`, `gpu_prefix_cache_hit_rate`, `num_requests_waiting`). [https://docs.vllm.ai/en/latest/design/metrics.html](https://docs.vllm.ai/en/latest/design/metrics.html)
 
-[2] vLLM Documentation. Automatic Prefix Caching (APC Block Hash Chaining, Reference Counting, and LRU Eviction). (https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html)
+[2] vLLM Documentation. PagedAttention (Logical/Physical KV Blocks, Block Table, and Preallocation). [https://docs.vllm.ai/en/latest/design/paged_attention.html](https://docs.vllm.ai/en/latest/design/paged_attention.html)
 
-[3] vLLM Documentation. PagedAttention (Logical/Physical KV Blocks, Block Table, and Preallocation). (https://docs.vllm.ai/en/latest/design/paged_attention.html)
+[3] vLLM Documentation. Automatic Prefix Caching (APC Block Hash Chaining, Reference Counting, and LRU Eviction). [https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html)
 
-[4] vLLM Documentation. Optimization and Tuning (`gpu_memory_utilization`, `max_num_seqs`, `max_num_batched_tokens`, and Chunked Prefill). (https://docs.vllm.ai/en/latest/configuration/optimization.html)
+[4] vLLM Documentation. Optimization and Tuning (`gpu_memory_utilization`, `max_num_seqs`, `max_num_batched_tokens`, and Chunked Prefill). [https://docs.vllm.ai/en/latest/configuration/optimization.html](https://docs.vllm.ai/en/latest/configuration/optimization.html)
 
-[5] vLLM Documentation. Engine Arguments (`enable_prefix_caching`, `preemption_mode`, `swap_space`, `kv_cache_dtype`). (https://docs.vllm.ai/en/latest/configuration/engine_args.html)
+[5] vLLM Documentation. Engine Arguments (`enable_prefix_caching`, `preemption_mode`, `swap_space`, `kv_cache_dtype`). [https://docs.vllm.ai/en/latest/configuration/engine_args.html](https://docs.vllm.ai/en/latest/configuration/engine_args.html)
 
-[6] vLLM Documentation. Disaggregated Prefilling (Prefill-Decode Disaggregation Architecture). (https://docs.vllm.ai/en/latest/features/disagg_prefill.html)
+[6] Gyeong-In Yu, Joo Seong Jeong, Geon-Woo Kim, Soojeong Kim, Byung-Gon Chun. Orca: A Distributed Serving System for Transformer-Based Generative Models (OSDI 2022, Continuous Batching). [https://www.usenix.org/conference/osdi22/presentation/yu](https://www.usenix.org/conference/osdi22/presentation/yu)
 
-[7] Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, Ion Stoica. Efficient Memory Management for Large Language Model Serving with PagedAttention (SOSP 2023). (https://arxiv.org/abs/2309.06180)
+[7] Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, Ion Stoica. Efficient Memory Management for Large Language Model Serving with PagedAttention (SOSP 2023). [https://arxiv.org/abs/2309.06180](https://arxiv.org/abs/2309.06180)
 
-[8] vLLM Team. vLLM: Easy, Fast, and Cheap LLM Serving with PagedAttention (vLLM Blog). (https://blog.vllm.ai/2023/06/20/vllm.html)
+[8] Joshua Ainslie, James Lee-Thorp, Michiel de Jong, Yury Zemlyanskiy, Federico Lebrón, Sumit Sanghai. GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints. [https://arxiv.org/abs/2305.13245](https://arxiv.org/abs/2305.13245)
 
-[9] Lianmin Zheng, Liangsheng Yin, Zhiqiang Xie, Chuyue Sun, Jeff Huang, Cody Hao Yu, Shiyi Cao, Christos Kozyrakis, Ion Stoica, Joseph E. Gonzalez, Clark Barrett, Ying Sheng. SGLang: Efficient Execution of Structured Language Model Programs (RadixAttention). (https://arxiv.org/abs/2312.07104)
+[9] Meta Llama Team. The Llama 3 Herd of Models (Llama 3 70B Architecture: 80 Layers, 8 KV Heads, GQA). [https://arxiv.org/abs/2407.21783](https://arxiv.org/abs/2407.21783)
 
-[10] LMSYS Org. Fast and Expressive LLM Inference with RadixAttention and SGLang. (https://lmsys.org/blog/2024-01-17-sglang/)
+[10] vLLM Team. vLLM: Easy, Fast, and Cheap LLM Serving with PagedAttention (vLLM Blog). [https://blog.vllm.ai/2023/06/20/vllm.html](https://blog.vllm.ai/2023/06/20/vllm.html)
 
-[11] Yinmin Zhong, Shengyu Liu, Junda Chen, Jianbo Hu, Yibo Zhu, Xuanzhe Liu, Xin Jin, Hao Zhang. DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving (OSDI 2024). (https://arxiv.org/abs/2401.09670)
+[11] Amey Agrawal, Nitin Kedia, Ashish Panwar, Jayashree Mohan, Nipun Kwatra, Bhargav S. Gulavani, Alexey Tumanov, Ramachandran Ramjee. Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve (OSDI 2024). [https://arxiv.org/abs/2403.02310](https://arxiv.org/abs/2403.02310)
 
-[12] Amey Agrawal, Nitin Kedia, Ashish Panwar, Jayashree Mohan, Nipun Kwatra, Bhargav S. Gulavani, Alexey Tumanov, Ramachandran Ramjee. Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve (OSDI 2024). (https://arxiv.org/abs/2403.02310)
+[12] Yinmin Zhong, Shengyu Liu, Junda Chen, Jianbo Hu, Yibo Zhu, Xuanzhe Liu, Xin Jin, Hao Zhang. DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving (OSDI 2024). [https://arxiv.org/abs/2401.09670](https://arxiv.org/abs/2401.09670)
 
-[13] Gyeong-In Yu, Joo Seong Jeong, Geon-Woo Kim, Soojeong Kim, Byung-Gon Chun. Orca: A Distributed Serving System for Transformer-Based Generative Models (OSDI 2022, Continuous Batching). (https://www.usenix.org/conference/osdi22/presentation/yu)
+[13] vLLM Documentation. Disaggregated Prefilling (Prefill-Decode Disaggregation Architecture). [https://docs.vllm.ai/en/latest/features/disagg_prefill.html](https://docs.vllm.ai/en/latest/features/disagg_prefill.html)
 
-[14] Joshua Ainslie, James Lee-Thorp, Michiel de Jong, Yury Zemlyanskiy, Federico Lebrón, Sumit Sanghai. GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints. (https://arxiv.org/abs/2305.13245)
+[14] Prometheus Documentation. Alerting Practices (High-Signal Saturation and SLO Alerting). [https://prometheus.io/docs/practices/alerting/](https://prometheus.io/docs/practices/alerting/)
 
-[15] Meta Llama Team. The Llama 3 Herd of Models (Llama 3 70B Architecture: 80 Layers, 8 KV Heads, GQA). (https://arxiv.org/abs/2407.21783)
+[15] Lianmin Zheng, Liangsheng Yin, Zhiqiang Xie, Chuyue Sun, Jeff Huang, Cody Hao Yu, Shiyi Cao, Christos Kozyrakis, Ion Stoica, Joseph E. Gonzalez, Clark Barrett, Ying Sheng. SGLang: Efficient Execution of Structured Language Model Programs (RadixAttention). [https://arxiv.org/abs/2312.07104](https://arxiv.org/abs/2312.07104)
 
-[16] Prometheus Documentation. Alerting Practices (High-Signal Saturation and SLO Alerting). (https://prometheus.io/docs/practices/alerting/)
+[16] LMSYS Org. Fast and Expressive LLM Inference with RadixAttention and SGLang. [https://lmsys.org/blog/2024-01-17-sglang/](https://lmsys.org/blog/2024-01-17-sglang/)
 
 ---
 

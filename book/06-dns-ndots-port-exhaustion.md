@@ -20,7 +20,7 @@ python3 tools/forensics.py dns_ndots_ports --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照采自故障容器 `order-svc` 内部，一次性读取 DNS 解析器配置与当前网络命名空间的出向临时端口范围 [[1]](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) [[5]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) [[9]](https://docs.kernel.org/networking/ip-sysctl.html)：
+第一组快照采自故障容器 `order-svc` 内部，一次性读取 DNS 解析器配置与当前网络命名空间的出向临时端口范围 [[1]](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) [[2]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) [[3]](https://docs.kernel.org/networking/ip-sysctl.html)：
 
 ```text
 $ cat /etc/resolv.conf && sysctl net.ipv4.ip_local_port_range
@@ -32,7 +32,7 @@ net.ipv4.ip_local_port_range = 32768	60999
 
 这四行文本几乎囊括了整场故障的全部静态诱因。第一行 `nameserver 10.96.0.10` 是集群 `kube-dns` Service 的虚拟 ClusterIP，意味着容器发往 53 端口的每一笔 UDP 报文都必须穿过宿主机 kube-proxy 维护的 iptables/IPVS DNAT 规则才能抵达真实的 CoreDNS Pod IP。第二行 `search` 列表包含了 4 个搜索后缀：前三个是 Kubernetes 默认注入的命名空间与集群后缀，第四个 `corp.internal` 则是从宿主机 `/etc/resolv.conf` 继承下来的企业私网搜索域。第三行 `options ndots:5` 是 kubelet 在 `dnsPolicy: ClusterFirst` 下默认写入的参数，规定任何点号数量少于 5 的非绝对域名都必须先遍历全部 `search` 后缀。第四行 `net.ipv4.ip_local_port_range = 32768 60999` 表明该容器网络命名空间沿用了 Linux 内核默认区间，可供主动建连分配的临时端口总数仅有 28232 个（包含两端点）。
 
-第二组快照采自 `order-svc` 所在宿主机与目标容器网络命名空间，分别读取 Netfilter 连接跟踪器的每核异常计数以及套接字状态汇总 [[8]](https://man7.org/linux/man-pages/man8/ss.8.html) [[11]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c) [[12]](https://www.netfilter.org/projects/conntrack-tools/index.html)：
+第二组快照采自 `order-svc` 所在宿主机与目标容器网络命名空间，分别读取 Netfilter 连接跟踪器的每核异常计数以及套接字状态汇总 [[4]](https://man7.org/linux/man-pages/man8/ss.8.html) [[5]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c) [[6]](https://www.netfilter.org/projects/conntrack-tools/index.html)：
 
 ```text
 $ conntrack -S | grep -E 'insert_failed|clash_resolve' && ss -s | grep -E 'TCP:|UDP:'
@@ -43,7 +43,7 @@ UDP:   412
 
 这两组数字把「为何偶发 5 秒卡顿」与「为何大量报错 `EADDRNOTAVAIL`」两桩悬案的直接物证同时摆上了桌面。先看第一行：在宿主机 3 号核心的 Netfilter 连接跟踪统计里，`clash_resolve=1920` 记录了内核在并发插入同一五元组表项时尝试通过合并碰撞解决的次数，而 `insert_failed=415` 与 `drop=415` 一一对应，代表有 415 次并发冲突连内核的碰撞修复路径都无法化解，报文直接在 Netfilter 确认阶段被丢弃，从未踏出宿主机物理网卡半步。再看第二行与第三行：`ss -s` 报告容器命名空间内当前共有 28190 个 TCP 套接字（已建立连接 `estab` 仅 1420 个，处于已关闭待回收态的 `closed` 达 26710 个，其中 `timewait` 独占 26680 个），外加 412 个活跃 UDP 套接字。对照第一组快照的 28232 端口池上限，TCP 端口占用率已达 99.85%，距离彻底无端口可用只剩 42 个空槽。
 
-第三组快照从集群控制面与命令行探测视角评估 CoreDNS 服务端负载与真实外部解析延迟 [[3]](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/) [[13]](https://coredns.io/plugins/cache/)：
+第三组快照从集群控制面与命令行探测视角评估 CoreDNS 服务端负载与真实外部解析延迟 [[7]](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/) [[8]](https://coredns.io/plugins/cache/)：
 
 ```text
 $ kubectl -n kube-system top pod -l k8s-app=kube-dns && dig +stats api.stripe.com | grep 'Query time'
@@ -61,8 +61,8 @@ CoreDNS 两个副本的 CPU 消耗分别为 192m 与 188m（仅占 800m 配额�
 在网络与边界故障的值班现场，最容易拖慢止血的往往是局部合理、却经不起跨层核对的直觉推断。本案同时存在三条高迷惑性干扰假线索（Red Herrings）：
 
 - **干扰假线索一（RH-1）：CoreDNS 集群 CPU 打满导致解析排队 5 秒**。大规模 DNS 超时告警响起时，团队第一反应常是扩容 CoreDNS 或怀疑服务端插件锁竞争。但快照 [3] 给出了两项反证：两个 CoreDNS 副本 CPU 仅用 192m 与 188m（上限 800m 的 24%），毫无算力饱和；更关键的是，服务端排队延迟会随负载连续漂移（如 400 ms、1.8 s、3.6 s），不会像刀切一样精准落在 5000 ms 上方十几毫秒。5014 ms 是 glibc 默认 5 秒 UDP 超时重传定时器加上正常往返的协议指纹。
-- **干扰假线索二（RH-2）：上游外部权威 DNS 或公网出口间歇性丢包**。确认 CoreDNS 空闲后，最自然的猜测是公网出口抖动或支付网关权威 DNS 偶发丢包，毕竟只有外部域名 `api.stripe.com` 报出了 5 秒卡顿。但核对 CoreDNS `cache` 插件 [[13]](https://coredns.io/plugins/cache/) 与宿主机 `conntrack -S` 即可证伪：高频外部域名在 CoreDNS 内存缓存中几乎全命中（2 ms 返回），极少穿透至外部权威服务器；而宿主机 `conntrack -S` 已记下 `insert_failed=415` 与 `drop=415`，说明报文在宿主机 Netfilter 钩子本机就被丢弃，从未离开物理网卡。集群内部同命名空间短名较少触发，只因第一轮 `search` 即命中，发包量仅为外部域名的五分之一且多复用长连接。
-- **干扰假线索三（RH-3）：直连 `dig` 仅 2 ms 制造的「DNS 无罪」假象，以及把 `EADDRNOTAVAIL` 误判为 DNS 次生报错**。值班人员顺手执行 `dig api.stripe.com` 看到 `Query time: 2 msec`，很容易误以为 DNS 链路健康而转向排查应用锁或 GC。实际上 `dig` 与 glibc `getaddrinfo()` 存在两项关键分叉：`dig` 默认启用 `+nosearch` 忽略 `/etc/resolv.conf` 的 4 个搜索域和 `ndots:5`，且默认只发单条 `A` 查询，不与 `AAAA` 共享源端口并发 [[5]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) [[6]](https://man7.org/linux/man-pages/man3/getaddrinfo.3.html)，恰好绕过了放大与竞态两重缺陷。此外，`connect(2)` 返回的 `EADDRNOTAVAIL`（errno 99）发生在 DNS 解析完成之后、TCP SYN 发出之前 [[7]](https://man7.org/linux/man-pages/man2/connect.2.html)，指向本地临时端口被无连接池短连接抽干，属于与 DNS 放大同源并发的传输层枯竭。
+- **干扰假线索二（RH-2）：上游外部权威 DNS 或公网出口间歇性丢包**。确认 CoreDNS 空闲后，最自然的猜测是公网出口抖动或支付网关权威 DNS 偶发丢包，毕竟只有外部域名 `api.stripe.com` 报出了 5 秒卡顿。但核对 CoreDNS `cache` 插件 [[8]](https://coredns.io/plugins/cache/) 与宿主机 `conntrack -S` 即可证伪：高频外部域名在 CoreDNS 内存缓存中几乎全命中（2 ms 返回），极少穿透至外部权威服务器；而宿主机 `conntrack -S` 已记下 `insert_failed=415` 与 `drop=415`，说明报文在宿主机 Netfilter 钩子本机就被丢弃，从未离开物理网卡。集群内部同命名空间短名较少触发，只因第一轮 `search` 即命中，发包量仅为外部域名的五分之一且多复用长连接。
+- **干扰假线索三（RH-3）：直连 `dig` 仅 2 ms 制造的「DNS 无罪」假象，以及把 `EADDRNOTAVAIL` 误判为 DNS 次生报错**。值班人员顺手执行 `dig api.stripe.com` 看到 `Query time: 2 msec`，很容易误以为 DNS 链路健康而转向排查应用锁或 GC。实际上 `dig` 与 glibc `getaddrinfo()` 存在两项关键分叉：`dig` 默认启用 `+nosearch` 忽略 `/etc/resolv.conf` 的 4 个搜索域和 `ndots:5`，且默认只发单条 `A` 查询，不与 `AAAA` 共享源端口并发 [[2]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) [[9]](https://man7.org/linux/man-pages/man3/getaddrinfo.3.html)，恰好绕过了放大与竞态两重缺陷。此外，`connect(2)` 返回的 `EADDRNOTAVAIL`（errno 99）发生在 DNS 解析完成之后、TCP SYN 发出之前 [[10]](https://man7.org/linux/man-pages/man2/connect.2.html)，指向本地临时端口被无连接池短连接抽干，属于与 DNS 放大同源并发的传输层枯竭。
 
 ## 1 分钟止血与现场保全
 
@@ -105,9 +105,9 @@ kubectl -n kube-system top pod -l k8s-app=kube-dns > "$OUT/coredns_top.txt" 2>&1
 
 证据落盘后，需在 1 分钟内同步止住「临时端口枯竭」与「10 倍 DNS 放大叠加 UDP 竞态」两条失血线：
 
-1. **立即扩容临时端口空间并横向扩副本（30 秒内生效）**。`EADDRNOTAVAIL` 直接制造 5xx，优先级最高。每个 Pod 拥有独立网络命名空间与独立的 28232 临时端口池，因此可并行执行两项零代码止血：先通过 `kubectl scale deployment order-svc --replicas=<2x>` 摊薄单 Pod 短连接创建速率，使 `TIME_WAIT` 存量立刻跌出红线；同时通过 Pod `securityContext.sysctls`（`net.ipv4.ip_local_port_range` 属安全命名空间 sysctl）将端口区间从 `32768 60999` 扩至 `10240 65535`（55296 个端口），使单 Pod 短连接吞吐上限翻倍至 921.6 conn/s [[9]](https://docs.kernel.org/networking/ip-sysctl.html)。
-2. **审慎评估 `tcp_tw_reuse` 边界**。自 Linux 4.12 起 `net.ipv4.tcp_tw_reuse` 默认值为 `2`（仅对回环地址生效），对外部公网目标无效，设为 `1` 才允许复用超过 1 秒的公网 `TIME_WAIT` 槽位 [[9]](https://docs.kernel.org/networking/ip-sysctl.html)。由于该参数依赖两端开启 `tcp_timestamps`，若出口经由剥离或改写时间戳的老旧 NAT 设备可能触发 PAWS 误丢 SYN，因此优先扩端口区间与副本数，验证 NAT 兼容性后再灰度开启 `tcp_tw_reuse=1`。
-3. **截断 `ndots:5` 放大并缓解 UDP conntrack 竞态（1 分钟内生效）**。配置中心可将外部网关域名热更为带根域尾点的 `api.stripe.com.`，无需重启即刻跳过 4 个 `search` 域、削减 80% 查询量；同步在 Deployment 的 `spec.dnsConfig` 中将 `ndots` 下调为 `2`，在 NodeLocal DNSCache 就绪前可临时加配 `single-request-reopen`（将同轮 `A`/`AAAA` 改为串行发包并在超时时重开套接字）[[1]](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) [[5]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html)。`single-request-reopen` 会带来约 1–2 ms 常态串行开销，但能立竿见影地消掉 5000 ms 尖刺。
+1. **立即扩容临时端口空间并横向扩副本（30 秒内生效）**。`EADDRNOTAVAIL` 直接制造 5xx，优先级最高。每个 Pod 拥有独立网络命名空间与独立的 28232 临时端口池，因此可并行执行两项零代码止血：先通过 `kubectl scale deployment order-svc --replicas=<2x>` 摊薄单 Pod 短连接创建速率，使 `TIME_WAIT` 存量立刻跌出红线；同时通过 Pod `securityContext.sysctls`（`net.ipv4.ip_local_port_range` 属安全命名空间 sysctl）将端口区间从 `32768 60999` 扩至 `10240 65535`（55296 个端口），使单 Pod 短连接吞吐上限翻倍至 921.6 conn/s [[3]](https://docs.kernel.org/networking/ip-sysctl.html)。
+2. **审慎评估 `tcp_tw_reuse` 边界**。自 Linux 4.12 起 `net.ipv4.tcp_tw_reuse` 默认值为 `2`（仅对回环地址生效），对外部公网目标无效，设为 `1` 才允许复用超过 1 秒的公网 `TIME_WAIT` 槽位 [[3]](https://docs.kernel.org/networking/ip-sysctl.html)。由于该参数依赖两端开启 `tcp_timestamps`，若出口经由剥离或改写时间戳的老旧 NAT 设备可能触发 PAWS 误丢 SYN，因此优先扩端口区间与副本数，验证 NAT 兼容性后再灰度开启 `tcp_tw_reuse=1`。
+3. **截断 `ndots:5` 放大并缓解 UDP conntrack 竞态（1 分钟内生效）**。配置中心可将外部网关域名热更为带根域尾点的 `api.stripe.com.`，无需重启即刻跳过 4 个 `search` 域、削减 80% 查询量；同步在 Deployment 的 `spec.dnsConfig` 中将 `ndots` 下调为 `2`，在 NodeLocal DNSCache 就绪前可临时加配 `single-request-reopen`（将同轮 `A`/`AAAA` 改为串行发包并在超时时重开套接字）[[1]](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) [[2]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html)。`single-request-reopen` 会带来约 1–2 ms 常态串行开销，但能立竿见影地消掉 5000 ms 尖刺。
 
 ```yaml
 # 应急止血 Deployment 补丁示例（同时缓解 ndots 放大、UDP 并发撞表与端口池过窄）
@@ -140,7 +140,7 @@ spec:
 
 ### 第 1 步（第 0–3 分钟）：证伪 RH-1，彻底排除 CoreDNS 服务端算力与处理排队
 
-排查假设树的第一个分支，必须先切开「请求在 DNS 服务端内部排队」与「请求在传输途中丢失重传」这两种截然不同的失效模式。值班工程师从两个维度对 CoreDNS 执行交叉核验 [[3]](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/) [[13]](https://coredns.io/plugins/cache/)：
+排查假设树的第一个分支，必须先切开「请求在 DNS 服务端内部排队」与「请求在传输途中丢失重传」这两种截然不同的失效模式。值班工程师从两个维度对 CoreDNS 执行交叉核验 [[7]](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/) [[8]](https://coredns.io/plugins/cache/)：
 
 ```bash
 # 1. 核对 CoreDNS 副本资源水位与是否有 OOMKilled/重启记录
@@ -179,13 +179,13 @@ sysctl net.netfilter.nf_conntrack_count net.netfilter.nf_conntrack_max
 这三组读数将嫌疑面一次性缩小了两个数量级：
 - 首先，物理网卡 `eth0` 的 `RX/TX dropped` 为 0，`UdpRcvbufErrors` 与 `UdpSndbufErrors` 均无异常增长，排除了物理链路质量与 UDP 套接字缓冲区溢出。
 - 其次，`nf_conntrack_count` 远低于 `nf_conntrack_max`（比如仅占 18%），`early_drop=0`，说明这与「连接跟踪表彻底填满导致新流被拒」完全不同（那是另一类独立故障，本书在 DBG-04 有完整取证分析）。
-- 最后，决定性铁证出现在 `conntrack -S` 的输出中：`cpu=3 insert_failed=415 drop=415 clash_resolve=1920` [[11]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c) [[12]](https://www.netfilter.org/projects/conntrack-tools/index.html)。观察 5 秒差分文件 `conntrack_S_t0.txt` 与 `conntrack_S_t5.txt`，每 5 秒内 `clash_resolve` 与 `insert_failed` 都在持续跳涨，而且 `drop` 的增量与 `insert_failed` 严格相等。同时核对 CoreDNS 指标 `coredns_forward_responses_total` 会发现，由于 `api.stripe.com` 命中了 CoreDNS 缓存，真正发往外部上游 DNS 的请求寥寥无几且延迟稳定。
+- 最后，决定性铁证出现在 `conntrack -S` 的输出中：`cpu=3 insert_failed=415 drop=415 clash_resolve=1920` [[5]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c) [[6]](https://www.netfilter.org/projects/conntrack-tools/index.html)。观察 5 秒差分文件 `conntrack_S_t0.txt` 与 `conntrack_S_t5.txt`，每 5 秒内 `clash_resolve` 与 `insert_failed` 都在持续跳涨，而且 `drop` 的增量与 `insert_failed` 严格相等。同时核对 CoreDNS 指标 `coredns_forward_responses_total` 会发现，由于 `api.stripe.com` 命中了 CoreDNS 缓存，真正发往外部上游 DNS 的请求寥寥无几且延迟稳定。
 
 为了完成「丢包确凿发生在本机」的物理闭环，值班工程师只需对保全下来的抓包或现场双端抓包做一次简单比对：在容器内部网卡（`veth`）上能同时看到源端口相同、Transaction ID 不同的 `A` 和 `AAAA` 两个 UDP 查询包发出；而在 CoreDNS Pod 网卡或宿主机出向物理网卡上，其中一个包凭空蒸发，5000 ms 整之后同一个 `Transaction ID` 再次出现并立刻在 2 ms 内收到回包。至此，RH-2（外部权威 DNS 丢包）被彻底证伪。
 
 ### 第 3 步（第 7–11 分钟）：证伪 RH-3，拆穿直连 `dig` 2 ms 陷阱并钉死 `ndots:5` 放大链
 
-为什么同样是查询 `api.stripe.com`，直连 `dig` 只需 2 ms 且从不触发 `insert_failed`，而 `order-svc` 进程却既产生 80% 的 `NXDOMAIN` 又频频触发 5014 ms 卡顿？打开容器 `/etc/resolv.conf`（快照 [1]）并用 `tshark` 拆解保全的 `dns_port53.pcap`，谜底一目了然 [[5]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) [[6]](https://man7.org/linux/man-pages/man3/getaddrinfo.3.html)：
+为什么同样是查询 `api.stripe.com`，直连 `dig` 只需 2 ms 且从不触发 `insert_failed`，而 `order-svc` 进程却既产生 80% 的 `NXDOMAIN` 又频频触发 5014 ms 卡顿？打开容器 `/etc/resolv.conf`（快照 [1]）并用 `tshark` 拆解保全的 `dns_port53.pcap`，谜底一目了然 [[2]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) [[9]](https://man7.org/linux/man-pages/man3/getaddrinfo.3.html)：
 
 ```bash
 # 从保全的 pcap 中还原单次外部域名解析产生的真实 DNS 查询序列与响应码
@@ -196,13 +196,13 @@ tshark -r "$OUT/dns_port53.pcap" -Y "dns" \
 
 在 `tshark` 输出的连续 20 行里，清晰排列着以下铁证：
 - 同一个 `udp.srcport`（例如 48312）在短短 0.05 ms 内连续发出两枚 UDP 查询：`dns.qry.type=1`（A）与 `dns.qry.type=28`（AAAA），查询的目标域名并非 `api.stripe.com`，而是拼上第一个搜索域后的 `api.stripe.com.prod.svc.cluster.local`。
-- CoreDNS 迅速回复两个 `rcode=3`（`NXDOMAIN`）。紧接着，glibc 依次拼接 `svc.cluster.local`、`cluster.local`、`corp.internal`，连续打出第 2、3、4 轮双记录查询，收获 8 个无用的 `NXDOMAIN` [[16]](https://datatracker.ietf.org/doc/html/rfc1035)。
+- CoreDNS 迅速回复两个 `rcode=3`（`NXDOMAIN`）。紧接着，glibc 依次拼接 `svc.cluster.local`、`cluster.local`、`corp.internal`，连续打出第 2、3、4 轮双记录查询，收获 8 个无用的 `NXDOMAIN` [[11]](https://datatracker.ietf.org/doc/html/rfc1035)。
 - 直到第 5 轮，glibc 才发送真正的绝对域名 `api.stripe.com` 的 `A` 与 `AAAA` 查询。在这 5 轮共 10 个 UDP 数据包里，只要任意一轮的 `A` 与 `AAAA` 在宿主机双核并行 DNAT 时撞上 conntrack 冲突并丢失其中一个，glibc 就会在那一轮死等满 5000 ms 才重传该轮查询，随后才继续推进到下一轮，最终把一次本该 2 ms 完成的解析硬生生拉长到 5014 ms。
 - 回头再看手工执行的 `dig api.stripe.com`：因为 `dig` 默认带 `+nosearch` 且只发单个 `A` 记录查询，它既跳过了前 4 轮搜索域，又没有并发发送 `AAAA` 记录，天然绕过了两个必要触发条件。若现场在容器内改用 `getent ahosts api.stripe.com`（底层直接调用 glibc `getaddrinfo()` 并使用 `AF_UNSPEC`）或 `dig +search api.stripe.com` 压测，立刻就能稳定复现 10 倍发包与 5000 ms 阶梯。RH-3 至此彻底水落石出。
 
 ### 第 4 步（第 11–15 分钟）：锁定并发根因 `EADDRNOTAVAIL`，还原端口池枯竭链条
 
-最后一环需要回答：为什么 5 秒 DNS 超时偏偏与每分钟 284 次的 `connect() EADDRNOTAVAIL` 同时爆发？两者究竟是因果关系，还是同一上游缺陷引发的双生症状？查看快照 [1]、快照 [2] 以及 `ss_tw_sample.txt` 的远端地址聚合统计即可一锤定音 [[7]](https://man7.org/linux/man-pages/man2/connect.2.html) [[8]](https://man7.org/linux/man-pages/man8/ss.8.html)：
+最后一环需要回答：为什么 5 秒 DNS 超时偏偏与每分钟 284 次的 `connect() EADDRNOTAVAIL` 同时爆发？两者究竟是因果关系，还是同一上游缺陷引发的双生症状？查看快照 [1]、快照 [2] 以及 `ss_tw_sample.txt` 的远端地址聚合统计即可一锤定音 [[10]](https://man7.org/linux/man-pages/man2/connect.2.html) [[4]](https://man7.org/linux/man-pages/man8/ss.8.html)：
 
 ```bash
 # 统计容器命名空间内 TIME_WAIT 套接字按远端 IP:Port 聚合的 TOP 10 分布（state 过滤后 ss 省略 State 列，Peer 位于 $4）
@@ -223,12 +223,12 @@ nsenter -t "$POD_PID" -n -- ss -s | grep -E 'TCP:|UDP:'
 
 ### 第一层机理：`ndots:5` 搜索域算法与 10 倍查询放大方程
 
-按照 `resolv.conf(5)` 规范 [[5]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) 与 Kubernetes `ClusterFirst` 策略 [[1]](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)，当应用程序向 glibc `getaddrinfo()` 传入一个不以尾点 `.` 结尾的域名 $`d`$ 时，解析器首先统计域名中包含的点号个数 $`n_{\text{dots}}(d)`$，并与 `options ndots:K` 阈值比较：
+按照 `resolv.conf(5)` 规范 [[2]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html) 与 Kubernetes `ClusterFirst` 策略 [[1]](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)，当应用程序向 glibc `getaddrinfo()` 传入一个不以尾点 `.` 结尾的域名 $`d`$ 时，解析器首先统计域名中包含的点号个数 $`n_{\text{dots}}(d)`$，并与 `options ndots:K` 阈值比较：
 
 - 当 $`n_{\text{dots}}(d) \ge K`$ 时，解析器先将 $`d`$ 当作绝对域名直接查询一次，仅在返回 `NXDOMAIN` 时才回退遍历 `search` 列表；
 - 当 $`n_{\text{dots}}(d) < K`$ 时，解析器必须先按顺序把 `search` 列表里的全部 $`N_{\text{search}}`$ 个后缀逐一拼在 $`d`$ 后面发起查询，全部收到 `NXDOMAIN` 之后，才会在第 $`N_{\text{search}} + 1`$ 轮尝试将 $`d`$ 本身作为绝对域名查询。
 
-Kubernetes 之所以默认把 `ndots` 设为 5，初衷是照顾集群内部类似 `service.namespace.svc.cluster.local`（包含 4 个点号）或者跨命名空间缩写 `service.namespace` 的内部解析体验，让内部短名优先走 `search` 路径。然而这一默认值对外部公网域名却是灾难性的放大器。以本案 `api.stripe.com` 为例，点号数量 $`n_{\text{dots}} = 2 < 5`$，而容器 `/etc/resolv.conf` 中的 `search` 列表包含 4 项（`prod.svc.cluster.local`、`svc.cluster.local`、`cluster.local`、`corp.internal`），叠加现代双栈 Linux 环境里 `getaddrinfo()` 默认以 `AF_UNSPEC` 并发发起 IPv4（`A`）和 IPv6（`AAAA`）两类记录查询（$`N_{\text{rr}} = 2`$）[[6]](https://man7.org/linux/man-pages/man3/getaddrinfo.3.html)，单次逻辑域名解析产生的实际 UDP 查询放大倍率 $`A_{\text{DNS}}`$ 与放大后的总 QPS 为：
+Kubernetes 之所以默认把 `ndots` 设为 5，初衷是照顾集群内部类似 `service.namespace.svc.cluster.local`（包含 4 个点号）或者跨命名空间缩写 `service.namespace` 的内部解析体验，让内部短名优先走 `search` 路径。然而这一默认值对外部公网域名却是灾难性的放大器。以本案 `api.stripe.com` 为例，点号数量 $`n_{\text{dots}} = 2 < 5`$，而容器 `/etc/resolv.conf` 中的 `search` 列表包含 4 项（`prod.svc.cluster.local`、`svc.cluster.local`、`cluster.local`、`corp.internal`），叠加现代双栈 Linux 环境里 `getaddrinfo()` 默认以 `AF_UNSPEC` 并发发起 IPv4（`A`）和 IPv6（`AAAA`）两类记录查询（$`N_{\text{rr}} = 2`$）[[9]](https://man7.org/linux/man-pages/man3/getaddrinfo.3.html)，单次逻辑域名解析产生的实际 UDP 查询放大倍率 $`A_{\text{DNS}}`$ 与放大后的总 QPS 为：
 
 $$A_{\text{DNS}} = (N_{\text{search}} + 1) \times N_{\text{rr}} = (4 + 1) \times 2 = 10$$
 
@@ -246,15 +246,15 @@ $$Q_{\text{after}} = 1200\text{ QPS} \times 1 \times 2 = 2400\text{ QPS}$$
 
 ### 第二层机理：Linux Netfilter UDP DNAT 竞态与 5000 ms 超时阶梯
 
-10 倍查询放大把发包速率推到了 12000 QPS，但如果底层传输绝对可靠，12000 QPS 对两副本 CoreDNS 仍不足以构成 5 秒延迟。真正制造出 5014 ms 精准阶梯的致命一击，是著名的 Linux Netfilter UDP conntrack 并发插入竞态（Kubernetes 上游追踪编号 `#56903`）[[4]](https://github.com/kubernetes/kubernetes/issues/56903) [[11]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c)。
+10 倍查询放大把发包速率推到了 12000 QPS，但如果底层传输绝对可靠，12000 QPS 对两副本 CoreDNS 仍不足以构成 5 秒延迟。真正制造出 5014 ms 精准阶梯的致命一击，是著名的 Linux Netfilter UDP conntrack 并发插入竞态（Kubernetes 上游追踪编号 `#56903`）[[12]](https://github.com/kubernetes/kubernetes/issues/56903) [[5]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c)。
 
 拆解从容器发包到内核丢弃的微秒级全过程：
 
 1. **同源端口并发双发**：glibc 2.9 之后为了降低 IPv4/IPv6 双栈解析延迟，在 `getaddrinfo()` 内部使用同一个 UDP 套接字（即同一个本地临时源端口 $`p_{\text{src}}`$），背靠背地向 `10.96.0.10:53` 连续发出 `A` 和 `AAAA` 两个查询包。这两个数据包在离开容器前拥有完全相同的五元组 `(proto=UDP, src=PodIP:p_src, dst=10.96.0.10:53)`，仅 DNS 负载里的 `Transaction ID` 与查询类型不同。
 2. **多核并行进入 kube-proxy DNAT**：两个 UDP 包先后间隔数微秒穿过容器 `veth` 进入宿主机协议栈。在多核宿主机上，软中断与发送线程可能将这两个包分别调度到两个不同的物理 CPU 核心（例如 CPU 2 与 CPU 3）上并发执行 Netfilter `PREROUTING` / `OUTPUT` 钩子。由于 `10.96.0.10:53` 尚无已确认的 conntrack 表项，两个核在查表阶段均判定「这是一条新流」，于是各自独立分配一个临时 `nf_conn` 结构并执行 kube-proxy 的 `KUBE-SERVICES` iptables 规则，将目的地址 DNAT 改写为某个 CoreDNS Pod 的真实 IP（如 `10.244.1.8:53` 或 `10.244.2.9:53`）。
-3. **无锁路由后在 `POSTROUTING` 确认阶段撞表**：两个报文完成路由查找后进入 `POSTROUTING` 钩子，调用内核函数 `__nf_conntrack_confirm()` [[11]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c)，试图把自己新建的 `nf_conn` 写入全局连接跟踪哈希表。CPU 2 抢先拿到桶锁并成功插入五元组；几微秒后 CPU 3 拿着相同的原始五元组或相同的回复五元组试图插入，内核立刻检测到哈希碰撞。
-4. **`clash_resolve` 与不可解冲突导致的 `insert_failed` 丢包**：自 Linux 4.19 引入 `nf_ct_resolve_clash()` 补丁后，如果两个包恰好被 DNAT 到了同一个 CoreDNS 后端 IP 且端口映射完全一致，内核会尝试丢弃后到者新建的 `nf_conn` 并复用前者已入表的表项，这一过程会使 `clash_resolve` 计数器加 1（本案现场累计 1920 次）。然而当两个包被 kube-proxy 的 `statistic --mode random` 概率规则分别 DNAT 到了两个不同的 CoreDNS 后端 IP（例如 CPU 2 选了 `coredns-7c9f-a1`，CPU 3 选了 `coredns-7c9f-b2`），或者在发生源端口重映射 SNAT 时产生回复五元组冲突，内核无法把两个指向不同后端的表项合并为同一条记录，只能返回 `NF_DROP`，同时把 `insert_failed` 与 `drop` 计数器同时加 1（本案 `cpu=3` 记录到 `insert_failed=415 drop=415`）[[4]](https://github.com/kubernetes/kubernetes/issues/56903) [[11]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c)。
-5. **glibc 5000 ms 超时重传阶梯**：UDP 是无连接协议，Netfilter 静默丢弃后不会向容器发送任何 ICMP 或 TCP RST 报错。容器里的 glibc 解析器在 2 ms 内就收到了 CPU 2 放行的 `A` 记录响应，但因为协议要求必须收齐同轮发出的 `A` 和 `AAAA` 两份结果才能进入下一阶段，解析线程被迫原地阻塞，直到 `resolv.conf` 默认的 `timeout:5`（5000 ms）定时器超时，才会重传缺失的 `AAAA` 查询并在 2 ms 后拿回结果 [[5]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html)。如果前 4 轮某一次叠加第 5 轮均发生正常往返（共 5 轮约 10–14 ms）再加上 1 次撞表丢包（5000 ms），端到端耗时恰好构成精准的阶梯公式：
+3. **无锁路由后在 `POSTROUTING` 确认阶段撞表**：两个报文完成路由查找后进入 `POSTROUTING` 钩子，调用内核函数 `__nf_conntrack_confirm()` [[5]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c)，试图把自己新建的 `nf_conn` 写入全局连接跟踪哈希表。CPU 2 抢先拿到桶锁并成功插入五元组；几微秒后 CPU 3 拿着相同的原始五元组或相同的回复五元组试图插入，内核立刻检测到哈希碰撞。
+4. **`clash_resolve` 与不可解冲突导致的 `insert_failed` 丢包**：自 Linux 4.19 引入 `nf_ct_resolve_clash()` 补丁后，如果两个包恰好被 DNAT 到了同一个 CoreDNS 后端 IP 且端口映射完全一致，内核会尝试丢弃后到者新建的 `nf_conn` 并复用前者已入表的表项，这一过程会使 `clash_resolve` 计数器加 1（本案现场累计 1920 次）。然而当两个包被 kube-proxy 的 `statistic --mode random` 概率规则分别 DNAT 到了两个不同的 CoreDNS 后端 IP（例如 CPU 2 选了 `coredns-7c9f-a1`，CPU 3 选了 `coredns-7c9f-b2`），或者在发生源端口重映射 SNAT 时产生回复五元组冲突，内核无法把两个指向不同后端的表项合并为同一条记录，只能返回 `NF_DROP`，同时把 `insert_failed` 与 `drop` 计数器同时加 1（本案 `cpu=3` 记录到 `insert_failed=415 drop=415`）[[12]](https://github.com/kubernetes/kubernetes/issues/56903) [[5]](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c)。
+5. **glibc 5000 ms 超时重传阶梯**：UDP 是无连接协议，Netfilter 静默丢弃后不会向容器发送任何 ICMP 或 TCP RST 报错。容器里的 glibc 解析器在 2 ms 内就收到了 CPU 2 放行的 `A` 记录响应，但因为协议要求必须收齐同轮发出的 `A` 和 `AAAA` 两份结果才能进入下一阶段，解析线程被迫原地阻塞，直到 `resolv.conf` 默认的 `timeout:5`（5000 ms）定时器超时，才会重传缺失的 `AAAA` 查询并在 2 ms 后拿回结果 [[2]](https://man7.org/linux/man-pages/man5/resolv.conf.5.html)。如果前 4 轮某一次叠加第 5 轮均发生正常往返（共 5 轮约 10–14 ms）再加上 1 次撞表丢包（5000 ms），端到端耗时恰好构成精准的阶梯公式：
 
 $$T_{\text{DNS}}(k) = k \times T_{\text{timeout}} + \sum_{i=1}^{N_{\text{search}}+1} T_{\text{rtt}, i} \approx 1 \times 5000\text{ ms} + 14\text{ ms} = 5014\text{ ms}$$
 
@@ -270,7 +270,7 @@ $$P_{\text{timeout}, 5\text{ rounds}} = 1 - (1 - p)^5 \approx 5p \quad (\text{wh
 
 ### 第三层机理：短连接 `TIME_WAIT` 与临时端口池利特尔法则天花板
 
-接下来对第二条并发战线——`connect() EADDRNOTAVAIL=284/min`——执行精确的排队论复算 [[7]](https://man7.org/linux/man-pages/man2/connect.2.html) [[9]](https://docs.kernel.org/networking/ip-sysctl.html) [[14]](https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/)。
+接下来对第二条并发战线——`connect() EADDRNOTAVAIL=284/min`——执行精确的排队论复算 [[10]](https://man7.org/linux/man-pages/man2/connect.2.html) [[3]](https://docs.kernel.org/networking/ip-sysctl.html) [[13]](https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/)。
 
 首先从快照 [1] 核算容器网络命名空间内可用的本地临时端口总数 $`N_{\text{port}}`$：
 
@@ -280,7 +280,7 @@ $$N_{\text{port}} = 60999 - 32768 + 1 = 28232$$
 
 $$U_{\text{port}} = \frac{28190}{28232} \times 100\% = 99.85\%$$
 
-全容器可供新出向连接分配的剩余临时端口仅剩 $`28232 - 28190 = 42`$ 个。注意一个常见的内核知识误区：在主动发起关闭（Active Close）一方的 TCP 状态机里，连接进入 `TIME_WAIT` 后停留的时长在 Linux 内核源码 `include/net/tcp.h` 中被硬编码为常量 `TCP_TIMEWAIT_LEN = 60 * HZ`（即严格的 60 秒，2 MSL），它并不受 `net.ipv4.tcp_fin_timeout` 控制（后者只作用于 `FIN-WAIT-2` 状态）[[9]](https://docs.kernel.org/networking/ip-sysctl.html)。此外，当全部短连接均指向同一个远端 `(dst_ip, dst_port)`（例如支付网关的某个公网 VIP 的 443 端口），且容器只有单一本地出口 IP 时，TCP 四元组 `(src_ip, src_port, dst_ip, dst_port)` 中唯一可变维度就只剩本地源端口 `src_port` [[14]](https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/)。
+全容器可供新出向连接分配的剩余临时端口仅剩 $`28232 - 28190 = 42`$ 个。注意一个常见的内核知识误区：在主动发起关闭（Active Close）一方的 TCP 状态机里，连接进入 `TIME_WAIT` 后停留的时长在 Linux 内核源码 `include/net/tcp.h` 中被硬编码为常量 `TCP_TIMEWAIT_LEN = 60 * HZ`（即严格的 60 秒，2 MSL），它并不受 `net.ipv4.tcp_fin_timeout` 控制（后者只作用于 `FIN-WAIT-2` 状态）[[3]](https://docs.kernel.org/networking/ip-sysctl.html)。此外，当全部短连接均指向同一个远端 `(dst_ip, dst_port)`（例如支付网关的某个公网 VIP 的 443 端口），且容器只有单一本地出口 IP 时，TCP 四元组 `(src_ip, src_port, dst_ip, dst_port)` 中唯一可变维度就只剩本地源端口 `src_port` [[13]](https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/)。
 
 根据利特尔法则（Little's Law，$`L = \lambda W`$），在 60 秒固定 `TIME_WAIT` 驻留窗口下，该容器对单一远端目标所能承载的理论最大短连接建立速率上限为：
 
@@ -357,9 +357,9 @@ tshark -r "$OUT/dns_port53.pcap" -Y "dns.flags.response == 1" -T fields -e dns.f
 ### 四项长效防复发架构改造与权衡
 
 1. **治理 `ndots` 放大：外部域名规范化 + 模板收口 `ndots:2`**。高频外部公网域名显式带根域尾点（`api.stripe.com.`），或在集群部署模板中将外呼微服务默认 `dnsConfig.options` 设为 `ndots:2` [[1]](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)，同时清理宿主机 `/etc/resolv.conf` 中的冗余 `search` 域；切换前静态扫描排除 2 点半截内部域名（`svc.ns.svc`）。
-2. **部署 NodeLocal DNSCache：以 `NOTRACK` 与 TCP 上游终结 UDP 竞态**。作为每节点 DaemonSet 运行在本地 Link-Local 地址（如 `169.254.20.10`），NodeLocal DNSCache 在宿主机 iptables `raw` 表下发 `NOTRACK` 规则，让 Pod 与本地代理间的 UDP 53 流量完全跳过 Netfilter conntrack 哈希表，从物理上消灭 `insert_failed`；本地未命中回源 CoreDNS 时启用 `force_tcp` 走 TCP 上游，彻底消除 UDP 5000 ms 盲等，并将热点外部域名解析压入亚毫秒级 [[2]](https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/)。每节点需预留约 50–100 MiB 内存并放行本地 Link-Local 防火墙策略。
-3. **强制长连接池复用 + 临时端口水位基线**。外部 API 客户端必须保持进程级单例并开启 HTTP/1.1 Keep-Alive 或 HTTP/2 多路复用，显式调大连接池上限（例如 Go `http.Transport.MaxIdleConnsPerHost` 切忌沿用默认值 2），一次改造同时削减 95% 以上的 `TIME_WAIT`、TLS 握手与重复 DNS 查询 [[14]](https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/)。确需高频短连接的外发网关 Pod 应声明 `net.ipv4.ip_local_port_range = 10240 65535`，验证出口 NAT 兼容时间戳后再评估 `tcp_tw_reuse=1` [[9]](https://docs.kernel.org/networking/ip-sysctl.html)。
-4. **演进至 eBPF kube-proxy-free 数据面并上线前置告警**。使用 Cilium 等 eBPF Socket-Level Load Balancing 替代传统 iptables kube-proxy，在 `connect()` / `sendmsg()` 层直接完成 Service 负载均衡，跳过 iptables DNAT 与 UDP conntrack 竞态区 [[10]](https://docs.kernel.org/networking/nf_conntrack-sysctl.html) [[15]](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/)。无论是否完成数据面升级，都应立即在 Prometheus 补齐以下三条前置告警：
+2. **部署 NodeLocal DNSCache：以 `NOTRACK` 与 TCP 上游终结 UDP 竞态**。作为每节点 DaemonSet 运行在本地 Link-Local 地址（如 `169.254.20.10`），NodeLocal DNSCache 在宿主机 iptables `raw` 表下发 `NOTRACK` 规则，让 Pod 与本地代理间的 UDP 53 流量完全跳过 Netfilter conntrack 哈希表，从物理上消灭 `insert_failed`；本地未命中回源 CoreDNS 时启用 `force_tcp` 走 TCP 上游，彻底消除 UDP 5000 ms 盲等，并将热点外部域名解析压入亚毫秒级 [[14]](https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/)。每节点需预留约 50–100 MiB 内存并放行本地 Link-Local 防火墙策略。
+3. **强制长连接池复用 + 临时端口水位基线**。外部 API 客户端必须保持进程级单例并开启 HTTP/1.1 Keep-Alive 或 HTTP/2 多路复用，显式调大连接池上限（例如 Go `http.Transport.MaxIdleConnsPerHost` 切忌沿用默认值 2），一次改造同时削减 95% 以上的 `TIME_WAIT`、TLS 握手与重复 DNS 查询 [[13]](https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/)。确需高频短连接的外发网关 Pod 应声明 `net.ipv4.ip_local_port_range = 10240 65535`，验证出口 NAT 兼容时间戳后再评估 `tcp_tw_reuse=1` [[3]](https://docs.kernel.org/networking/ip-sysctl.html)。
+4. **演进至 eBPF kube-proxy-free 数据面并上线前置告警**。使用 Cilium 等 eBPF Socket-Level Load Balancing 替代传统 iptables kube-proxy，在 `connect()` / `sendmsg()` 层直接完成 Service 负载均衡，跳过 iptables DNAT 与 UDP conntrack 竞态区 [[15]](https://docs.kernel.org/networking/nf_conntrack-sysctl.html) [[16]](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/)。无论是否完成数据面升级，都应立即在 Prometheus 补齐以下三条前置告警：
 
 ```promql
 # 告警 1：宿主机 conntrack 并发插入失败或丢包（任意节点 2 分钟增量大于 0 即刻预警）
@@ -388,37 +388,37 @@ node_sockstat_TCP_tw > 18000
 
 ## 参考文献
 
-[1] Kubernetes Documentation. DNS for Services and Pods (`dnsPolicy`, `dnsConfig`, and default `ndots:5`). (https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
+[1] Kubernetes Documentation. DNS for Services and Pods (`dnsPolicy`, `dnsConfig`, and default `ndots:5`). [https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
 
-[2] Kubernetes Documentation. Using NodeLocal DNSCache in Kubernetes Clusters (`NOTRACK` conntrack bypass and TCP upstream). (https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/)
+[2] Linux man-pages Project. `resolv.conf(5)` — resolver configuration file (`search`, `ndots`, `timeout`, `attempts`, `single-request-reopen`). [https://man7.org/linux/man-pages/man5/resolv.conf.5.html](https://man7.org/linux/man-pages/man5/resolv.conf.5.html)
 
-[3] Kubernetes Documentation. Debugging DNS Resolution in Kubernetes. (https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/)
+[3] Linux Kernel Documentation. IP Sysctl (`ip_local_port_range`, `tcp_tw_reuse`, `tcp_fin_timeout`, `tcp_timestamps`). [https://docs.kernel.org/networking/ip-sysctl.html](https://docs.kernel.org/networking/ip-sysctl.html)
 
-[4] Kubernetes Upstream Issue #56903. DNS lookup intermittent 5s delays caused by Linux conntrack UDP DNAT race. (https://github.com/kubernetes/kubernetes/issues/56903)
+[4] Linux man-pages Project. `ss(8)` — another utility to investigate sockets (`ss -s` summary and state filters). [https://man7.org/linux/man-pages/man8/ss.8.html](https://man7.org/linux/man-pages/man8/ss.8.html)
 
-[5] Linux man-pages Project. `resolv.conf(5)` — resolver configuration file (`search`, `ndots`, `timeout`, `attempts`, `single-request-reopen`). (https://man7.org/linux/man-pages/man5/resolv.conf.5.html)
+[5] Linux Kernel Source. `net/netfilter/nf_conntrack_core.c` (`__nf_conntrack_confirm`, `nf_ct_resolve_clash`, `insert_failed`). [https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c](https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c)
 
-[6] Linux man-pages Project. `getaddrinfo(3)` — network address and service translation (`AF_UNSPEC` dual-stack query behavior). (https://man7.org/linux/man-pages/man3/getaddrinfo.3.html)
+[6] Netfilter Project. `conntrack-tools` — userspace tools for interacting with the Netfilter connection tracking system (`conntrack -S`). [https://www.netfilter.org/projects/conntrack-tools/index.html](https://www.netfilter.org/projects/conntrack-tools/index.html)
 
-[7] Linux man-pages Project. `connect(2)` — initiate a connection on a socket (`EADDRNOTAVAIL` error specification). (https://man7.org/linux/man-pages/man2/connect.2.html)
+[7] Kubernetes Documentation. Debugging DNS Resolution in Kubernetes. [https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/)
 
-[8] Linux man-pages Project. `ss(8)` — another utility to investigate sockets (`ss -s` summary and state filters). (https://man7.org/linux/man-pages/man8/ss.8.html)
+[8] CoreDNS Documentation. The `cache` Plugin (positive/negative caching and TTL behavior). [https://coredns.io/plugins/cache/](https://coredns.io/plugins/cache/)
 
-[9] Linux Kernel Documentation. IP Sysctl (`ip_local_port_range`, `tcp_tw_reuse`, `tcp_fin_timeout`, `tcp_timestamps`). (https://docs.kernel.org/networking/ip-sysctl.html)
+[9] Linux man-pages Project. `getaddrinfo(3)` — network address and service translation (`AF_UNSPEC` dual-stack query behavior). [https://man7.org/linux/man-pages/man3/getaddrinfo.3.html](https://man7.org/linux/man-pages/man3/getaddrinfo.3.html)
 
-[10] Linux Kernel Documentation. Netfilter Conntrack Sysctl Variables (`nf_conntrack_max`, UDP timeouts). (https://docs.kernel.org/networking/nf_conntrack-sysctl.html)
+[10] Linux man-pages Project. `connect(2)` — initiate a connection on a socket (`EADDRNOTAVAIL` error specification). [https://man7.org/linux/man-pages/man2/connect.2.html](https://man7.org/linux/man-pages/man2/connect.2.html)
 
-[11] Linux Kernel Source. `net/netfilter/nf_conntrack_core.c` (`__nf_conntrack_confirm`, `nf_ct_resolve_clash`, `insert_failed`). (https://github.com/torvalds/linux/blob/master/net/netfilter/nf_conntrack_core.c)
+[11] IETF RFC 1035. Domain Names — Implementation and Specification (DNS UDP/TCP transport and `NXDOMAIN` response codes). [https://datatracker.ietf.org/doc/html/rfc1035](https://datatracker.ietf.org/doc/html/rfc1035)
 
-[12] Netfilter Project. `conntrack-tools` — userspace tools for interacting with the Netfilter connection tracking system (`conntrack -S`). (https://www.netfilter.org/projects/conntrack-tools/index.html)
+[12] Kubernetes Upstream Issue #56903. DNS lookup intermittent 5s delays caused by Linux conntrack UDP DNAT race. [https://github.com/kubernetes/kubernetes/issues/56903](https://github.com/kubernetes/kubernetes/issues/56903)
 
-[13] CoreDNS Documentation. The `cache` Plugin (positive/negative caching and TTL behavior). (https://coredns.io/plugins/cache/)
+[13] Cloudflare Blog. How to stop running out of ephemeral ports and start to love long-lived connections. [https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/](https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/)
 
-[14] Cloudflare Blog. How to stop running out of ephemeral ports and start to love long-lived connections. (https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/)
+[14] Kubernetes Documentation. Using NodeLocal DNSCache in Kubernetes Clusters (`NOTRACK` conntrack bypass and TCP upstream). [https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/](https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/)
 
-[15] Cilium Documentation. Kubernetes Without kube-proxy (eBPF socket-level load balancing). (https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/)
+[15] Linux Kernel Documentation. Netfilter Conntrack Sysctl Variables (`nf_conntrack_max`, UDP timeouts). [https://docs.kernel.org/networking/nf_conntrack-sysctl.html](https://docs.kernel.org/networking/nf_conntrack-sysctl.html)
 
-[16] IETF RFC 1035. Domain Names — Implementation and Specification (DNS UDP/TCP transport and `NXDOMAIN` response codes). (https://datatracker.ietf.org/doc/html/rfc1035)
+[16] Cilium Documentation. Kubernetes Without kube-proxy (eBPF socket-level load balancing). [https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/)
 
 ---
 

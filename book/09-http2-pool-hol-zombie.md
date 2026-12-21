@@ -6,7 +6,7 @@
 
 当下游服务已经彻底恢复、同宿主机手动探测只需个位数毫秒返回 200，而上游网关却持续数十分钟报出高比例 504 时，首要排查对象应当是应用运行时持有的 HTTP/2 复用长连接池与底层 TCP 套接字状态，排在再次排查下游业务逻辑与怀疑负载均衡器配置损坏之前。HTTP/2 通过在单条 TCP 连接上多路复用上百条逻辑流显著减少了握手开销 [[1]](https://datatracker.ietf.org/doc/html/rfc9113)，但当它直连四层（L4）虚拟 IP 且缺少应用层心跳探活与连接寿命上限时，下游闪断期间粘滞在受损路径上的单条长连接会退化为「半死不活」的僵尸套接字，把后续全部新请求死死钉在旧五元组上。
 
-本次现场取证的决定性证据来自内核套接字表与运行时连接池统计的交叉互证：`ss -tinp` 显示 `bff` 进程（PID 8192，文件描述符 `fd=47`）面向下游 VIP `10.42.18.22:8443` 的唯一一条 `ESTAB` 连接存在 196,420 字节发送队列积压、拥塞窗口塌缩至 `cwnd:2`、重传超时拉升至 `rto:6400`、丢包率达 3.66% 且对端接收窗口锁死在 `snd_wnd:0` [[16]](https://www.man7.org/linux/man-pages/man8/ss.8.html)；应用侧 `h2_pool_stats` 同步报告 `active_tcp_conns=1`、`active_streams=100/100`（触及 `MAX_CONCURRENT_STREAMS` 天花板）、最老僵尸流已滞留 1184 秒且连接至新扩容 12 个健康 Pod 的数量为 0/12。止血纪律上，严禁在取证前直接重启 BFF 进程抹除套接字与流表，应先在 30 秒内落盘套接字详情、连接池统计、抓包头与运行时协程栈，再通过优雅触发连接池重建、服务端发送 `GOAWAY` 或带就绪检查的滚动摘流在 1 分钟内把 504 率压回 0.15% 基线，随后用客户端 `ReadIdleTimeout`/`PingTimeout`、服务端 `MaxConnectionAge` 与 L7 按请求负载均衡彻底封死复发路径。
+本次现场取证的决定性证据来自内核套接字表与运行时连接池统计的交叉互证：`ss -tinp` 显示 `bff` 进程（PID 8192，文件描述符 `fd=47`）面向下游 VIP `10.42.18.22:8443` 的唯一一条 `ESTAB` 连接存在 196,420 字节发送队列积压、拥塞窗口塌缩至 `cwnd:2`、重传超时拉升至 `rto:6400`、丢包率达 3.66% 且对端接收窗口锁死在 `snd_wnd:0` [[2]](https://www.man7.org/linux/man-pages/man8/ss.8.html)；应用侧 `h2_pool_stats` 同步报告 `active_tcp_conns=1`、`active_streams=100/100`（触及 `MAX_CONCURRENT_STREAMS` 天花板）、最老僵尸流已滞留 1184 秒且连接至新扩容 12 个健康 Pod 的数量为 0/12。止血纪律上，严禁在取证前直接重启 BFF 进程抹除套接字与流表，应先在 30 秒内落盘套接字详情、连接池统计、抓包头与运行时协程栈，再通过优雅触发连接池重建、服务端发送 `GOAWAY` 或带就绪检查的滚动摘流在 1 分钟内把 504 率压回 0.15% 基线，随后用客户端 `ReadIdleTimeout`/`PingTimeout`、服务端 `MaxConnectionAge` 与 L7 按请求负载均衡彻底封死复发路径。
 
 ## 原始取证快照与干扰假线索
 
@@ -20,7 +20,7 @@ python3 tools/forensics.py http2_hol_zombie --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照采自故障 BFF 宿主机内核 TCP 套接字表，使用 `ss -tinp` 精确过滤发往下游 VIP `10.42.18.22:8443` 的全部连接，同时展开底层拥塞控制、RTT、重传字节数与通告窗口参数 [[16]](https://www.man7.org/linux/man-pages/man8/ss.8.html)：
+第一组快照采自故障 BFF 宿主机内核 TCP 套接字表，使用 `ss -tinp` 精确过滤发往下游 VIP `10.42.18.22:8443` 的全部连接，同时展开底层拥塞控制、RTT、重传字节数与通告窗口参数 [[2]](https://www.man7.org/linux/man-pages/man8/ss.8.html)：
 
 ```text
 $ ss -tinp dst 10.42.18.22:8443
@@ -59,7 +59,7 @@ code=200 t=0.008s
 生产排障中最昂贵的消耗，往往来自于被局部正确的观测事实牵着鼻子走。本次告警响起后的前 10 分钟里，值班群里同时浮现出三条表面非常合理的干扰假线索（Red Herrings），如果不逐一识破它们的认知陷阱，排查就会在跨团队扯皮与盲目调参中陷入停滞。
 
 - **干扰假线索一（RH-1）：下游服务尚未真正恢复，仍在内部超时或监控口径漏报**。由于故障起源确实是 20 分钟前下游订单服务持续 6 分钟的短暂抖动，上游值班人员最容易产生路径依赖，怀疑「下游虽然口头说恢复了，但某些隐藏接口、线程池或数据库连接依然卡死，只是监控大盘的聚合口径把超时漏掉了」。这种猜想在业务高峰期极具煽动性，很容易演变成上下游互相要求对方查日志的消耗战。然而快照 [3] 在同机直连 VIP 仅 8 ms 返回 200，且下游服务端全局错误率稳定在 0.1%，已经给出了第一道强反证。
-- **干扰假线索二（RH-2）：服务端负载均衡器权重配置未切回，或 12 个新扩容 Pod 注册异常**。当下游客服与平台值班确认自身业务日志确实很健康，却发现新扩容的 12 个 Pod 的 QPS 几乎贴近于 0 时，大家的怀疑立刻转向了 L4 负载均衡器（如 kube-proxy IPVS / 云厂商 NLB / LVS）与服务注册中心：「是不是 Endpoints 控制器同步延迟、权重被设成了 0，或者健康检查把新 Pod 误判成了不健康？」这种直觉在 HTTP/1.1 短连接时代屡试不爽，但套在 HTTP/2 长连接架构上却完全跑偏——L4 负载均衡器只对新到达的 TCP `SYN` 报文执行五元组哈希选路，压根没有能力去拆散并重平衡客户端早已建立好的 `ESTAB` 长连接 [[6]](https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/) [[7]](https://kubernetes.io/docs/concepts/services-networking/service/)。
+- **干扰假线索二（RH-2）：服务端负载均衡器权重配置未切回，或 12 个新扩容 Pod 注册异常**。当下游客服与平台值班确认自身业务日志确实很健康，却发现新扩容的 12 个 Pod 的 QPS 几乎贴近于 0 时，大家的怀疑立刻转向了 L4 负载均衡器（如 kube-proxy IPVS / 云厂商 NLB / LVS）与服务注册中心：「是不是 Endpoints 控制器同步延迟、权重被设成了 0，或者健康检查把新 Pod 误判成了不健康？」这种直觉在 HTTP/1.1 短连接时代屡试不爽，但套在 HTTP/2 长连接架构上却完全跑偏——L4 负载均衡器只对新到达的 TCP `SYN` 报文执行五元组哈希选路，压根没有能力去拆散并重平衡客户端早已建立好的 `ESTAB` 长连接 [[3]](https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/) [[4]](https://kubernetes.io/docs/concepts/services-networking/service/)。
 - **干扰假线索三（RH-3）：同机 `curl` 8 ms 返回 200 诱发「网络没问题、肯定是 BFF 自身代码死锁」的误判**。第三条假线索最为隐蔽：看到同机 `curl` 秒通，部分研发工程师会迅速得出「既然从这台机器访问 VIP 只要 8 ms，那网络层和连接层肯定没问题，问题一定出在 BFF 自身业务代码的缓存锁、序列化或鉴权中间件里」的结论，进而一头扎进业务代码评审与 CPU 火焰图。他们忽略了一个最关键的物理差异：`curl` 走的是全新三次握手建立的新五元组，经 L4 VIP 调度落在了 12 个健康新 Pod 之一上；而 BFF 走的是 20 分钟前就已经建立、此刻被内核 `fd=47` 死死绑在受损旧路径上的唯一 1 条 HTTP/2 长连接。
 
 ## 1 分钟止血与现场保全
@@ -133,7 +133,7 @@ done
 
 既然下游本身健康，为什么扩容出的 12 个新 Pod 几乎没有收到 BFF 的业务流量？值班团队立刻检查两个中间层嫌疑人：L4 负载均衡器的后端转发表，以及 BFF 进程内部的 DNS 解析缓存。
 
-首先核查 Kubernetes Service / Endpoints 以及宿主机 IPVS（或 iptables）转发规则 [[7]](https://kubernetes.io/docs/concepts/services-networking/service/)：
+首先核查 Kubernetes Service / Endpoints 以及宿主机 IPVS（或 iptables）转发规则 [[4]](https://kubernetes.io/docs/concepts/services-networking/service/)：
 
 ```bash
 # 核查下游 Service 的 Ready Endpoints 列表
@@ -185,7 +185,7 @@ tshark -r "${OUT}/vip_h2.pcap" -Y "tcp.analysis.zero_window or tcp.analysis.retr
 grep -A 6 "awaitOpenSlotForStreamLocked\|roundTrip" "${OUT}/goroutines.txt" | head -n 30
 ```
 
-在 `tshark` 输出中，可以清晰看到每隔数秒从 `10.42.3.11:50184` 发出的 1 字节 TCP ZeroWindow 探测包，以及受损旧路径方向断断续续返回的 `win=0` ACK 与丢失后的 6.4 秒超时重传；而在协程栈快照里，数百个等待调用下游的业务协程既没有卡在业务互斥锁上，也没有在做繁重的 JSON 编解码，而是整齐划一地阻塞在 `golang.org/x/net/http2.(*ClientConn).awaitOpenSlotForStreamLocked` 处等待空闲流槽位，直到外层网关的请求超时计时器触发并向客户端返回 504 [[8]](https://pkg.go.dev/golang.org/x/net/http2)。
+在 `tshark` 输出中，可以清晰看到每隔数秒从 `10.42.3.11:50184` 发出的 1 字节 TCP ZeroWindow 探测包，以及受损旧路径方向断断续续返回的 `win=0` ACK 与丢失后的 6.4 秒超时重传；而在协程栈快照里，数百个等待调用下游的业务协程既没有卡在业务互斥锁上，也没有在做繁重的 JSON 编解码，而是整齐划一地阻塞在 `golang.org/x/net/http2.(*ClientConn).awaitOpenSlotForStreamLocked` 处等待空闲流槽位，直到外层网关的请求超时计时器触发并向客户端返回 504 [[5]](https://pkg.go.dev/golang.org/x/net/http2)。
 
 至此，三条干扰假线索全部被定量证伪，全部证据链 100% 指向同一根因：HTTP/2 单连接经 L4 VIP 粘滞后，在缺少探活与寿命上限的条件下演化为了队头阻塞与流槽饱和的僵尸连接。
 
@@ -197,7 +197,7 @@ grep -A 6 "awaitOpenSlotForStreamLocked\|roundTrip" "${OUT}/goroutines.txt" | he
 
 HTTP/1.1 时代，客户端通常会对同一个上游维持数十条并行 TCP 连接，并通过短连接或空闲回收定期换血；HTTP/1.1 最大的痛点是应用层队头阻塞（前一个响应没回完，后一个请求不能复用同一连接）。RFC 9113 定义的 HTTP/2 引入了二进制分帧层（Binary Framing Layer），允许在单条 TCP 连接上通过独立的流标识符（Stream ID）交错传输多达 `SETTINGS_MAX_CONCURRENT_STREAMS`（常见默认值为 100）条并发逻辑流，从而把应用层队头阻塞彻底消除 [[1]](https://datatracker.ietf.org/doc/html/rfc9113)。
 
-然而，HTTP/2 的所有帧最终仍然被顺序塞进同一条底层 TCP 字节流中。TCP 协议向应用层提供的是「严格按字节序号有序交付」的抽象：只要序号为 $`S`$ 的 TCP 分段在网络中丢失，即便后续序号为 $`S+1, S+2, \dots, S+k`$ 的分段（它们可能承载着另外 99 条完全无关请求的完整 HTTP/2 `HEADERS`/`DATA` 帧）已经完好无损地到达接收端网卡，接收端内核也必须把它们扣留在乱序接收队列（out-of-order queue）中，绝对不能向上交付给 TLS 解密层与 HTTP/2 解帧器，直到序号 $`S`$ 被成功重传补齐 [[15]](https://blog.cloudflare.com/http3-the-past-present-and-future/)。这就是传输层队头阻塞（TCP Head-of-Line Blocking）。
+然而，HTTP/2 的所有帧最终仍然被顺序塞进同一条底层 TCP 字节流中。TCP 协议向应用层提供的是「严格按字节序号有序交付」的抽象：只要序号为 $`S`$ 的 TCP 分段在网络中丢失，即便后续序号为 $`S+1, S+2, \dots, S+k`$ 的分段（它们可能承载着另外 99 条完全无关请求的完整 HTTP/2 `HEADERS`/`DATA` 帧）已经完好无损地到达接收端网卡，接收端内核也必须把它们扣留在乱序接收队列（out-of-order queue）中，绝对不能向上交付给 TLS 解密层与 HTTP/2 解帧器，直到序号 $`S`$ 被成功重传补齐 [[6]](https://blog.cloudflare.com/http3-the-past-present-and-future/)。这就是传输层队头阻塞（TCP Head-of-Line Blocking）。
 
 ![单条 HTTP/2 TCP 连接遭遇丢包后把 100 条流一并锁死在队头](assets/09-http2-pool-hol-zombie/fig-01.svg)
 
@@ -205,17 +205,17 @@ HTTP/1.1 时代，客户端通常会对同一个上游维持数十条并行 TCP 
 
 1. **业务侧 504 取消请求反而雪上加霜**。当 BFF 网关的前端超时（例如 3 秒或 5 秒）到达并向终端用户返回 504 后，BFF 的 HTTP/2 客户端会按照规范调用 `ctx` 取消，尝试向对端发送一条 `RST_STREAM` 帧来关闭该流并回收并发配额 [[1]](https://datatracker.ietf.org/doc/html/rfc9113)。但 `RST_STREAM` 本身也是 HTTP/2 控制帧，必须写入同一个 TCP `fd=47` 的发送缓冲区。此刻 `Send-Q` 已经堆满 196,420 字节且 `snd_wnd:0`，内核一字节都发不出去，写入协程被阻塞或帧被死死压在队列尾部。
 2. **僵尸流永不释放，`MAX_CONCURRENT_STREAMS` 彻底锁死**。部分 HTTP/2 客户端实现在流取消尚未完成刷写、或对端未关闭连接且流未配置读取空闲超时之前，仍将这 100 条流计入或阻塞在并发窗口内；即便有极少数流在数分钟后被强行清理，立刻涌入的新请求也会在毫秒内重新占满 `100/100`，使整条连接长期维持满槽僵死状态。
-3. **为何 Linux 内核的 `tcp_retries2` 没有在 15 次重传后主动断开连接？** 这是很多资深工程师都会忽略的 Linux TCP 细节。RFC 6298 规定普通数据段重传超限（Linux 默认 `net.ipv4.tcp_retries2 = 15`，约 13–30 分钟）时内核会判定对端死亡并向应用层返回 `ETIMEDOUT` [[4]](https://datatracker.ietf.org/doc/html/rfc6298)。但是，当连接落入 `snd_wnd:0` 零窗状态后，发送端内核切换为坚持定时器（Persist Timer），定期向对端发送 1 字节的 ZeroWindow 探测包 [[5]](https://datatracker.ietf.org/doc/html/rfc7323)。只要对端内核（哪怕旧后端业务进程早已卡死或链路极其劣化）还能断断续续回一个 `ACK win=0`，发送端内核就会认为「对端网络还活着，只是暂时忙」，于是不断重置失败计数，让这条 `ESTAB` 连接存活 1184 秒甚至数小时都不会主动报错断开——除非显式配置了 `TCP_USER_TIMEOUT` 套接字选项或应用层 `HTTP/2 PING` 超时。
+3. **为何 Linux 内核的 `tcp_retries2` 没有在 15 次重传后主动断开连接？** 这是很多资深工程师都会忽略的 Linux TCP 细节。RFC 6298 规定普通数据段重传超限（Linux 默认 `net.ipv4.tcp_retries2 = 15`，约 13–30 分钟）时内核会判定对端死亡并向应用层返回 `ETIMEDOUT` [[7]](https://datatracker.ietf.org/doc/html/rfc6298)。但是，当连接落入 `snd_wnd:0` 零窗状态后，发送端内核切换为坚持定时器（Persist Timer），定期向对端发送 1 字节的 ZeroWindow 探测包 [[8]](https://datatracker.ietf.org/doc/html/rfc7323)。只要对端内核（哪怕旧后端业务进程早已卡死或链路极其劣化）还能断断续续回一个 `ACK win=0`，发送端内核就会认为「对端网络还活着，只是暂时忙」，于是不断重置失败计数，让这条 `ESTAB` 连接存活 1184 秒甚至数小时都不会主动报错断开——除非显式配置了 `TCP_USER_TIMEOUT` 套接字选项或应用层 `HTTP/2 PING` 超时。
 
 ![HTTP/2 无 Deadline 单连接如何演化为 1184 秒不死的僵尸连接](assets/09-http2-pool-hol-zombie/fig-04.svg)
 
 ### 跨层机理二：L4 VIP 粘滞与 HTTP/2 长连接的天然架构冲突
 
-即便下游服务在 6 分钟抖动后迅速拉起了 12 个崭新的健康 Pod，为什么 BFF 依然一动不动地钉在受损路径上？根源在于四层负载均衡（L4 LB）与 HTTP/2 连接复用的语义错配 [[6]](https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/)。
+即便下游服务在 6 分钟抖动后迅速拉起了 12 个崭新的健康 Pod，为什么 BFF 依然一动不动地钉在受损路径上？根源在于四层负载均衡（L4 LB）与 HTTP/2 连接复用的语义错配 [[3]](https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/)。
 
-在 Kubernetes ClusterIP（kube-proxy iptables/IPVS）或传统 L4 负载均衡器中，DNAT 转发规则只在 TCP 三次握手的第一个 `SYN` 报文到达时执行一次后端选择，随后将选定的后端 Pod IP 写入连接跟踪表（conntrack）或 IPVS 会话表。此后该五元组上的所有报文都直接命中既有的会话映射，不再重新选路 [[7]](https://kubernetes.io/docs/concepts/services-networking/service/)。
+在 Kubernetes ClusterIP（kube-proxy iptables/IPVS）或传统 L4 负载均衡器中，DNAT 转发规则只在 TCP 三次握手的第一个 `SYN` 报文到达时执行一次后端选择，随后将选定的后端 Pod IP 写入连接跟踪表（conntrack）或 IPVS 会话表。此后该五元组上的所有报文都直接命中既有的会话映射，不再重新选路 [[4]](https://kubernetes.io/docs/concepts/services-networking/service/)。
 
-如果客户端使用的是 HTTP/1.1 短连接，每秒数百次新握手自然会把流量快速铺平到新扩容的 12 个 Pod 上。但在 HTTP/2 客户端（如 Go `net/http` / `golang.org/x/net/http2` 或默认 gRPC Channel）中，客户端的设计初衷恰恰是「面向同一个 `authority`（主机名+端口）尽量只建立并无限期复用 1 条 TCP 连接」[[8]](https://pkg.go.dev/golang.org/x/net/http2)。设客户端面向同一 L4 VIP 维护的连接数为 $`C`$，下游健康新扩容 Pod 数为 $`N_{\text{new}} = 12`$，当连接不触发重建时，单个 BFF 实例在扩容瞬间能触达的新 Pod 期望数量满足：
+如果客户端使用的是 HTTP/1.1 短连接，每秒数百次新握手自然会把流量快速铺平到新扩容的 12 个 Pod 上。但在 HTTP/2 客户端（如 Go `net/http` / `golang.org/x/net/http2` 或默认 gRPC Channel）中，客户端的设计初衷恰恰是「面向同一个 `authority`（主机名+端口）尽量只建立并无限期复用 1 条 TCP 连接」[[5]](https://pkg.go.dev/golang.org/x/net/http2)。设客户端面向同一 L4 VIP 维护的连接数为 $`C`$，下游健康新扩容 Pod 数为 $`N_{\text{new}} = 12`$，当连接不触发重建时，单个 BFF 实例在扩容瞬间能触达的新 Pod 期望数量满足：
 
 $$
 \mathbb{E}[N_{\text{reached}}] = 0 \quad (\text{当 } C = 1 \text{ 且无重建事件触发时})
@@ -251,7 +251,7 @@ $$
 
 #### 2. RFC 6298 重传超时退避与 `rto:6400` 校验
 
-依据 RFC 6298，Linux 内核在每次发生数据段超时重传（RTO 触发）时，都会将重传定时器按 2 的幂次做指数退避：$`\text{RTO}_k = \text{RTO}_0 \times 2^k`$ [[4]](https://datatracker.ietf.org/doc/html/rfc6298)。已知初始正常 RTT 约为 8 ms，但在劣化路径上 `rtt = 480.2 ms`、`rttvar = 210.4 ms`，按照 RFC 6298 计算基础重传超时：
+依据 RFC 6298，Linux 内核在每次发生数据段超时重传（RTO 触发）时，都会将重传定时器按 2 的幂次做指数退避：$`\text{RTO}_k = \text{RTO}_0 \times 2^k`$ [[7]](https://datatracker.ietf.org/doc/html/rfc6298)。已知初始正常 RTT 约为 8 ms，但在劣化路径上 `rtt = 480.2 ms`、`rttvar = 210.4 ms`，按照 RFC 6298 计算基础重传超时：
 
 $$
 \text{RTO}_0 = \text{SRTT} + 4 \times \text{RTTVAR} \approx 480.2 + 4 \times 210.4 = 1321.8\text{ ms}
@@ -293,13 +293,13 @@ HTTP/2 单连接僵死并非某一种编程语言独有的缺陷，而是所有�
 
 | 运行时 / 代理 / 协议 | 默认防僵死盲区 | 关键探活与寿命控制参数 | 底层抗队头阻塞能力 |
 |---|---|---|---|
-| Go `golang.org/x/net/http2.Transport` [[8]](https://pkg.go.dev/golang.org/x/net/http2) | 默认 `ReadIdleTimeout=0`（永不发 PING 探活）、无连接最大寿命 | `ReadIdleTimeout`、`PingTimeout`、`WriteByteTimeout`、配合 `net.Dialer` 设 `TCP_USER_TIMEOUT` | 单 TCP 字节流，仍受传输层 HOL 影响 |
-| Netty `Http2ConnectionHandler` [[14]](https://netty.io/4.1/api/io/netty/handler/codec/http2/Http2ConnectionHandler.html) | 默认不自动发 HTTP/2 PING，仅靠通道读写事件驱动 | 组合 `IdleStateHandler` + 主动发送 `Http2PingFrame` + `gracefulShutdownTimeoutMillis` | 单 TCP 字节流，需应用层自行轮换多连接 |
-| gRPC（Go/Java/C++）[[12]](https://grpc.io/docs/guides/keepalive/) [[13]](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md) | 服务端默认 `MAX_CONNECTION_AGE` 为无限大，L4 下不触发重平衡 | 客户端 `Time`/`Timeout`（PING 保活）；服务端 `MaxConnectionAge` + `MaxConnectionAgeGrace`（主动 `GOAWAY`） | 单 TCP 字节流，靠 L7 Resolver 或周期 `GOAWAY` 破除粘滞 |
-| Envoy Proxy [[10]](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/http_conn_man) [[11]](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto) | 若未设连接寿命上限且仅前置 L4，同样面临长连接粘滞 | `max_connection_duration`、`http2_protocol_options.connection_keepalive`、内置 L7 按请求均衡 | 边车/网关层实现 L7 按请求路由与异常点驱逐（Outlier Detection） |
-| HTTP/3 over QUIC [[2]](https://datatracker.ietf.org/doc/html/rfc9000) [[3]](https://datatracker.ietf.org/doc/html/rfc9114) | 依赖 UDP 穿透（部分老旧防火墙限速），握手与加解密 CPU 略高 | 传输层内置独立流（Independent Streams）与连接迁移（Connection ID） | 单包丢失仅阻塞所属逻辑流，彻底消除传输层跨流 HOL 阻塞 [[15]](https://blog.cloudflare.com/http3-the-past-present-and-future/) |
+| Go `golang.org/x/net/http2.Transport` [[5]](https://pkg.go.dev/golang.org/x/net/http2) | 默认 `ReadIdleTimeout=0`（永不发 PING 探活）、无连接最大寿命 | `ReadIdleTimeout`、`PingTimeout`、`WriteByteTimeout`、配合 `net.Dialer` 设 `TCP_USER_TIMEOUT` | 单 TCP 字节流，仍受传输层 HOL 影响 |
+| Netty `Http2ConnectionHandler` [[9]](https://netty.io/4.1/api/io/netty/handler/codec/http2/Http2ConnectionHandler.html) | 默认不自动发 HTTP/2 PING，仅靠通道读写事件驱动 | 组合 `IdleStateHandler` + 主动发送 `Http2PingFrame` + `gracefulShutdownTimeoutMillis` | 单 TCP 字节流，需应用层自行轮换多连接 |
+| gRPC（Go/Java/C++）[[10]](https://grpc.io/docs/guides/keepalive/) [[11]](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md) | 服务端默认 `MAX_CONNECTION_AGE` 为无限大，L4 下不触发重平衡 | 客户端 `Time`/`Timeout`（PING 保活）；服务端 `MaxConnectionAge` + `MaxConnectionAgeGrace`（主动 `GOAWAY`） | 单 TCP 字节流，靠 L7 Resolver 或周期 `GOAWAY` 破除粘滞 |
+| Envoy Proxy [[12]](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/http_conn_man) [[13]](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto) | 若未设连接寿命上限且仅前置 L4，同样面临长连接粘滞 | `max_connection_duration`、`http2_protocol_options.connection_keepalive`、内置 L7 按请求均衡 | 边车/网关层实现 L7 按请求路由与异常点驱逐（Outlier Detection） |
+| HTTP/3 over QUIC [[14]](https://datatracker.ietf.org/doc/html/rfc9000) [[15]](https://datatracker.ietf.org/doc/html/rfc9114) | 依赖 UDP 穿透（部分老旧防火墙限速），握手与加解密 CPU 略高 | 传输层内置独立流（Independent Streams）与连接迁移（Connection ID） | 单包丢失仅阻塞所属逻辑流，彻底消除传输层跨流 HOL 阻塞 [[6]](https://blog.cloudflare.com/http3-the-past-present-and-future/) |
 
-需要特别辨析的是 HTTP/3（QUIC）的定位。RFC 9000 与 RFC 9114 将多路复用下沉到基于 UDP 的传输层，让每条逻辑流拥有独立的重传与交付顺序，从而在跨地域弱网、高丢包移动接入等场景下彻底根治 TCP 队头阻塞 [[2]](https://datatracker.ietf.org/doc/html/rfc9000) [[3]](https://datatracker.ietf.org/doc/html/rfc9114)。但在数据中心内部的东西向微服务调用中，仅把协议换成 HTTP/3 并不能自动解决「L4 VIP 粘滞导致新扩容 Pod 零流量」与「无 Deadline 连接永不切换」的问题——即使使用 QUIC，服务端寿命轮换、健康探活和 L7 服务发现依然是不可省去的底座。
+需要特别辨析的是 HTTP/3（QUIC）的定位。RFC 9000 与 RFC 9114 将多路复用下沉到基于 UDP 的传输层，让每条逻辑流拥有独立的重传与交付顺序，从而在跨地域弱网、高丢包移动接入等场景下彻底根治 TCP 队头阻塞 [[14]](https://datatracker.ietf.org/doc/html/rfc9000) [[15]](https://datatracker.ietf.org/doc/html/rfc9114)。但在数据中心内部的东西向微服务调用中，仅把协议换成 HTTP/3 并不能自动解决「L4 VIP 粘滞导致新扩容 Pod 零流量」与「无 Deadline 连接永不切换」的问题——即使使用 QUIC，服务端寿命轮换、健康探活和 L7 服务发现依然是不可省去的底座。
 
 ### 解读 `fig-05.svg` 写实取证波形
 
@@ -352,7 +352,7 @@ ss -tinp | awk '
 
 #### 1. 客户端：启用 HTTP/2 PING 探活、`ReadIdleTimeout`、`WriteByteTimeout` 与 `TCP_USER_TIMEOUT`
 
-以 Go 语言 `bff-gateway` 为例，在 `golang.org/x/net/http2.Transport` 与底层 `net.Dialer` 中同时打通应用层 PING 探活与内核层 `TCP_USER_TIMEOUT` 双保险 [[8]](https://pkg.go.dev/golang.org/x/net/http2) [[9]](https://pkg.go.dev/net/http)：
+以 Go 语言 `bff-gateway` 为例，在 `golang.org/x/net/http2.Transport` 与底层 `net.Dialer` 中同时打通应用层 PING 探活与内核层 `TCP_USER_TIMEOUT` 双保险 [[5]](https://pkg.go.dev/golang.org/x/net/http2) [[16]](https://pkg.go.dev/net/http)：
 
 ```go
 dialer := &net.Dialer{
@@ -385,10 +385,10 @@ tr := &http2.Transport{
 
 #### 2. 服务端：强制配置 `MaxConnectionAge` + `GOAWAY` 优雅驱逐（带随机抖动）
 
-客户端探活只能淘汰「坏连接」，但解决不了「健康连接长期粘滞在旧 Pod、新扩容 12 个 Pod 吃不到流量」的失衡问题。必须在下游服务端与代理层引入有界连接寿命，通过 RFC 9113 标准 `GOAWAY` 帧引导客户端无损轮换重连 [[1]](https://datatracker.ietf.org/doc/html/rfc9113) [[13]](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md)：
+客户端探活只能淘汰「坏连接」，但解决不了「健康连接长期粘滞在旧 Pod、新扩容 12 个 Pod 吃不到流量」的失衡问题。必须在下游服务端与代理层引入有界连接寿命，通过 RFC 9113 标准 `GOAWAY` 帧引导客户端无损轮换重连 [[1]](https://datatracker.ietf.org/doc/html/rfc9113) [[11]](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md)：
 
-- **gRPC 服务端**：显式配置 `keepalive.ServerParameters{MaxConnectionAge: 5 * time.Minute, MaxConnectionAgeGrace: 15 * time.Second}`，gRPC 框架会自动附带 ±10% 的随机抖动防止所有连接在同一秒同时断开引发 TLS 握手风暴 [[12]](https://grpc.io/docs/guides/keepalive/) [[13]](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md)。
-- **Envoy 边车或网关**：在 `HttpConnectionManager` 中配置 `common_http_protocol_options.max_connection_duration`（例如 `300s`），并在集群侧开启 `http2_protocol_options.connection_keepalive`（`interval: 15s`、`timeout: 5s`）[[10]](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/http_conn_man) [[11]](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto)：
+- **gRPC 服务端**：显式配置 `keepalive.ServerParameters{MaxConnectionAge: 5 * time.Minute, MaxConnectionAgeGrace: 15 * time.Second}`，gRPC 框架会自动附带 ±10% 的随机抖动防止所有连接在同一秒同时断开引发 TLS 握手风暴 [[10]](https://grpc.io/docs/guides/keepalive/) [[11]](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md)。
+- **Envoy 边车或网关**：在 `HttpConnectionManager` 中配置 `common_http_protocol_options.max_connection_duration`（例如 `300s`），并在集群侧开启 `http2_protocol_options.connection_keepalive`（`interval: 15s`、`timeout: 5s`）[[12]](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/http_conn_man) [[13]](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto)：
 
 ```yaml
 common_http_protocol_options:
@@ -403,11 +403,11 @@ http2_protocol_options:
 
 #### 3. 架构层：东西向核心链路切至 L7 按请求负载均衡，高丢包跨区链路评估 HTTP/3
 
-对于 Kubernetes 集群内部高并发的 HTTP/2 与 gRPC 东西向调用，治本之策是摆脱纯 L4 ClusterIP 粘滞 [[6]](https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/)：
+对于 Kubernetes 集群内部高并发的 HTTP/2 与 gRPC 东西向调用，治本之策是摆脱纯 L4 ClusterIP 粘滞 [[3]](https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/)：
 
 - **方案 A（L7 边车/代理）**：通过 Envoy Service Mesh 或 L7 内部网关终结上游连接，并在上游集群启用按请求粒度的 `ROUND_ROBIN` / `LEAST_REQUEST` 负载均衡与 `OutlierDetection`（连续 5xx 或本地超时即秒级熔断剔除异常后端），新扩容的 12 个 Pod 在 Ready 后的数秒内就能分担均等请求。
 - **方案 B（客户端 L7 发现）**：使用 Kubernetes Headless Service 或 xDS 控制面，让客户端直接感知所有后端 Pod IP 列表，在进程内维护多条面向不同 Pod 的连接池并按请求调度。
-- **方案 C（弱网/跨地域接入）**：在终端到边缘网关或高丢包跨区域专线上启用基于 QUIC 的 HTTP/3 [[2]](https://datatracker.ietf.org/doc/html/rfc9000) [[3]](https://datatracker.ietf.org/doc/html/rfc9114)，把单包丢失的影响范围严格收束在单条逻辑流内，从传输层根除跨流队头阻塞。
+- **方案 C（弱网/跨地域接入）**：在终端到边缘网关或高丢包跨区域专线上启用基于 QUIC 的 HTTP/3 [[14]](https://datatracker.ietf.org/doc/html/rfc9000) [[15]](https://datatracker.ietf.org/doc/html/rfc9114)，把单包丢失的影响范围严格收束在单条逻辑流内，从传输层根除跨流队头阻塞。
 
 #### 4. 可观测性：让流槽饱和度、最老流年龄与上下游错误剪刀差提前告警
 
@@ -438,22 +438,37 @@ and on()
 
 ## 参考文献
 
-[1] IETF RFC 9113: HTTP/2 (https://datatracker.ietf.org/doc/html/rfc9113)
-[2] IETF RFC 9000: QUIC: A UDP-Based Multiplexed and Secure Transport (https://datatracker.ietf.org/doc/html/rfc9000)
-[3] IETF RFC 9114: HTTP/3 (https://datatracker.ietf.org/doc/html/rfc9114)
-[4] IETF RFC 6298: Computing TCP's Retransmission Timer (https://datatracker.ietf.org/doc/html/rfc6298)
-[5] IETF RFC 7323: TCP Extensions for High Performance (https://datatracker.ietf.org/doc/html/rfc7323)
-[6] Kubernetes Blog: gRPC Load Balancing on Kubernetes without Tears (https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/)
-[7] Kubernetes Documentation: Service (https://kubernetes.io/docs/concepts/services-networking/service/)
-[8] Go Package Documentation: golang.org/x/net/http2 (https://pkg.go.dev/golang.org/x/net/http2)
-[9] Go Standard Library Documentation: net/http (https://pkg.go.dev/net/http)
-[10] Envoy Proxy Documentation: HTTP Connection Manager (https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/http_conn_man)
-[11] Envoy Proxy API v3: Common Protocol Options (https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto)
-[12] gRPC Documentation: Keepalive Guide (https://grpc.io/docs/guides/keepalive/)
-[13] gRPC Proposals: A9 Server-Side Connection Management (https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md)
-[14] Netty 4.1 API Documentation: Http2ConnectionHandler (https://netty.io/4.1/api/io/netty/handler/codec/http2/Http2ConnectionHandler.html)
-[15] Cloudflare Blog: HTTP/3: the past, the present, and the future (https://blog.cloudflare.com/http3-the-past-present-and-future/)
-[16] Linux Programmer's Manual: ss(8) (https://www.man7.org/linux/man-pages/man8/ss.8.html)
+[1] IETF RFC 9113: HTTP/2 [https://datatracker.ietf.org/doc/html/rfc9113](https://datatracker.ietf.org/doc/html/rfc9113)
+
+[2] Linux Programmer's Manual: ss(8) [https://www.man7.org/linux/man-pages/man8/ss.8.html](https://www.man7.org/linux/man-pages/man8/ss.8.html)
+
+[3] Kubernetes Blog: gRPC Load Balancing on Kubernetes without Tears [https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/](https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/)
+
+[4] Kubernetes Documentation: Service [https://kubernetes.io/docs/concepts/services-networking/service/](https://kubernetes.io/docs/concepts/services-networking/service/)
+
+[5] Go Package Documentation: golang.org/x/net/http2 [https://pkg.go.dev/golang.org/x/net/http2](https://pkg.go.dev/golang.org/x/net/http2)
+
+[6] Cloudflare Blog: HTTP/3: the past, the present, and the future [https://blog.cloudflare.com/http3-the-past-present-and-future/](https://blog.cloudflare.com/http3-the-past-present-and-future/)
+
+[7] IETF RFC 6298: Computing TCP's Retransmission Timer [https://datatracker.ietf.org/doc/html/rfc6298](https://datatracker.ietf.org/doc/html/rfc6298)
+
+[8] IETF RFC 7323: TCP Extensions for High Performance [https://datatracker.ietf.org/doc/html/rfc7323](https://datatracker.ietf.org/doc/html/rfc7323)
+
+[9] Netty 4.1 API Documentation: Http2ConnectionHandler [https://netty.io/4.1/api/io/netty/handler/codec/http2/Http2ConnectionHandler.html](https://netty.io/4.1/api/io/netty/handler/codec/http2/Http2ConnectionHandler.html)
+
+[10] gRPC Documentation: Keepalive Guide [https://grpc.io/docs/guides/keepalive/](https://grpc.io/docs/guides/keepalive/)
+
+[11] gRPC Proposals: A9 Server-Side Connection Management [https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md)
+
+[12] Envoy Proxy Documentation: HTTP Connection Manager [https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/http_conn_man](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/http_conn_man)
+
+[13] Envoy Proxy API v3: Common Protocol Options [https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto)
+
+[14] IETF RFC 9000: QUIC: A UDP-Based Multiplexed and Secure Transport [https://datatracker.ietf.org/doc/html/rfc9000](https://datatracker.ietf.org/doc/html/rfc9000)
+
+[15] IETF RFC 9114: HTTP/3 [https://datatracker.ietf.org/doc/html/rfc9114](https://datatracker.ietf.org/doc/html/rfc9114)
+
+[16] Go Standard Library Documentation: net/http [https://pkg.go.dev/net/http](https://pkg.go.dev/net/http)
 
 ---
 

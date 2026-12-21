@@ -6,12 +6,12 @@
 
 本书正文 18 篇（DBG-01 至 DBG-18，累计 592,508 字）横跨 Linux 系统与内核、网络与边界、语言运行时、存储与数据面、云原生与平台控制面、AI 基础设施与 GPU 六大生产故障域，全部围绕同一个实战命题展开：当监控大盘一片绿灯、第一屏告警残缺且伴随多条高拟真假线索时，一线值班工程师如何用最小侵入的命令行取证，在 15 分钟内完成保全、止血与根因闭环。
 
-综合全部 18 起现场实录，症状优先的证据驱动排障之所以压倒性地优于「先重启试试」，建立在四条跨层通用的现场取证铁律之上 [[1]](https://www.brendangregg.com/usemethod.html) [[4]](https://sre.google/sre-book/effective-troubleshooting/)：
+综合全部 18 起现场实录，症状优先的证据驱动排障之所以压倒性地优于「先重启试试」，建立在四条跨层通用的现场取证铁律之上 [[1]](https://www.brendangregg.com/usemethod.html) [[2]](https://sre.google/sre-book/effective-troubleshooting/)：
 
-- **铁律一：先保全 30 秒再止血，绝不裸杀现场**。容器 cgroups v2 节流统计（DBG-01）、未释放文件句柄（DBG-15）、Go 协程阻塞栈（DBG-08）、HTTP/2 单连接状态（DBG-09）与 GPU 易失性 ECC 计数（DBG-18）全部寄存在内核与进程内存中。跳过 30 秒只读落盘直接执行重启，只会瞬间擦除犯罪现场，让同一隐患在下一次流量微突发时反复重演，把原本 15 分钟能根治的故障拖成连续多日的夜班消耗战 [[5]](https://sre.google/sre-book/emergency-response/)。
-- **铁律二：按症状物理特征路由，绕开监控大盘的均值幻觉**。生产大盘默认按 1 分钟或 5 分钟窗口做聚合均值，天然会把 100 ms 周期内的 86 ms CPU 硬冻结（DBG-01）、60 秒一次的 8 秒脏页同步写回（DBG-02）和整点 600 ms 的 Redis fork 卡顿（DBG-11）抹平成「资源空闲」的假象。按照 Brendan Gregg 提出的 USE 方法（Utilization、Saturation、Errors，利用率、饱和度、错误），排障第一步必须跳过宏观利用率百分比，直奔底层单调递增的饱和度与错误计数器 [[1]](https://www.brendangregg.com/usemethod.html) [[2]](https://www.brendangregg.com/linuxperf.html)。
-- **铁律三：用一票否决式证伪，并行砍掉高频假线索**。每一场复杂故障的第一屏都至少伴随 2 至 3 条表面合理的干扰线索：JVM Metaspace 92% 诱导怀疑 GC（DBG-01）、大盘 504 诱导拉下游团队对峙（DBG-09）、Pod 批量 Pending 诱导排查调度器（DBG-14）、千卡 Loss 变 NaN 诱导调学习率（DBG-18）。高效排障依靠带着明确证伪条件的只读探针（例如 `FGC=0`、`SMART=0`、etcd `wal_fsync` 正常、AllReduce 前 511 卡梯度有限），在 5 分钟内将假线索逐个清场，拒绝无目的翻日志 [[4]](https://sre.google/sre-book/effective-troubleshooting/)。
-- **铁律四：没有数量级对平的根因一律视为伪根因**。定性猜测无法区分真凶与帮凶。只有当内核计数器代入物理公式后能够精准复现告警量级——例如 256 GiB 主机 20% 脏页硬阈值 51.2 GiB 除以 3.2 GB/s 盘速得出近 8 秒冻结（DBG-02）、单次无 `resourceVersion` 全量 LIST 14,200 个 Pod 产出 256.5 MiB 乘以 11.5 QPS 与 2.4 倍序列化放大得出 6.91 GiB/s 内存分配冲穿 64 GiB 限额（DBG-13）——才能宣告取证闭环，避免漏掉双根因叠加（DBG-11、DBG-15） [[3]](https://www.brendangregg.com/systems-performance-2nd-edition-book.html)。
+- **铁律一：先保全 30 秒再止血，绝不裸杀现场**。容器 cgroups v2 节流统计（DBG-01）、未释放文件句柄（DBG-15）、Go 协程阻塞栈（DBG-08）、HTTP/2 单连接状态（DBG-09）与 GPU 易失性 ECC 计数（DBG-18）全部寄存在内核与进程内存中。跳过 30 秒只读落盘直接执行重启，只会瞬间擦除犯罪现场，让同一隐患在下一次流量微突发时反复重演，把原本 15 分钟能根治的故障拖成连续多日的夜班消耗战 [[3]](https://sre.google/sre-book/emergency-response/)。
+- **铁律二：按症状物理特征路由，绕开监控大盘的均值幻觉**。生产大盘默认按 1 分钟或 5 分钟窗口做聚合均值，天然会把 100 ms 周期内的 86 ms CPU 硬冻结（DBG-01）、60 秒一次的 8 秒脏页同步写回（DBG-02）和整点 600 ms 的 Redis fork 卡顿（DBG-11）抹平成「资源空闲」的假象。按照 Brendan Gregg 提出的 USE 方法（Utilization、Saturation、Errors，利用率、饱和度、错误），排障第一步必须跳过宏观利用率百分比，直奔底层单调递增的饱和度与错误计数器 [[1]](https://www.brendangregg.com/usemethod.html) [[4]](https://www.brendangregg.com/linuxperf.html)。
+- **铁律三：用一票否决式证伪，并行砍掉高频假线索**。每一场复杂故障的第一屏都至少伴随 2 至 3 条表面合理的干扰线索：JVM Metaspace 92% 诱导怀疑 GC（DBG-01）、大盘 504 诱导拉下游团队对峙（DBG-09）、Pod 批量 Pending 诱导排查调度器（DBG-14）、千卡 Loss 变 NaN 诱导调学习率（DBG-18）。高效排障依靠带着明确证伪条件的只读探针（例如 `FGC=0`、`SMART=0`、etcd `wal_fsync` 正常、AllReduce 前 511 卡梯度有限），在 5 分钟内将假线索逐个清场，拒绝无目的翻日志 [[2]](https://sre.google/sre-book/effective-troubleshooting/)。
+- **铁律四：没有数量级对平的根因一律视为伪根因**。定性猜测无法区分真凶与帮凶。只有当内核计数器代入物理公式后能够精准复现告警量级——例如 256 GiB 主机 20% 脏页硬阈值 51.2 GiB 除以 3.2 GB/s 盘速得出近 8 秒冻结（DBG-02）、单次无 `resourceVersion` 全量 LIST 14,200 个 Pod 产出 256.5 MiB 乘以 11.5 QPS 与 2.4 倍序列化放大得出 6.91 GiB/s 内存分配冲穿 64 GiB 限额（DBG-13）——才能宣告取证闭环，避免漏掉双根因叠加（DBG-11、DBG-15） [[5]](https://www.brendangregg.com/systems-performance-2nd-edition-book.html)。
 
 ![P0/P1 前 5 分钟症状路由决策树：先判延迟形态与错误边界，再直奔六大域首条只读命令](assets/19-forensics-symptom-atlas/fig-01.svg)
 
@@ -48,22 +48,22 @@
 
 如果第一屏告警只给出了延迟数字或错误码、尚未标明所属组件，可以直接用延迟的「时间指纹」做第一轮粗筛，把 18 个候选瞬间压缩到 2 至 3 个：
 
-- **精确的整数秒阶梯延迟（1 秒、3 秒、5 秒、10 秒）**：几乎全部指向协议层或控制面的静态超时常量。TCP SYN 重传序列 1 s + 2 s = 3 s 优先查 conntrack 表满丢首包（DBG-04） [[10]](https://docs.kernel.org/networking/nf_conntrack-sysctl.html)；精确 5000 ms DNS 抖动优先查 `ndots:5` 与 UDP conntrack 竞态（DBG-06）；精确 10 秒 Pod 创建失败优先查准入 Webhook `timeoutSeconds`（DBG-14）。
-- **周期性脉冲或整点毛刺（100 ms、60 秒、每小时 00 分）**：指向后台异步批处理或内核周期配额的硬截断。百毫秒级锯齿查 cgroups v2 `cpu.max` 周期（DBG-01） [[7]](https://docs.kernel.org/admin-guide/cgroup-v2.html)；分钟级集体 D-state 冻结查 Page Cache 脏页硬阈值（DBG-02） [[9]](https://docs.kernel.org/admin-guide/sysctl/vm.html)；整点定时毛刺查 Redis BGSAVE fork 叠加透明大页（DBG-11） [[14]](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)。
-- **按包大小或流量微小增量呈现断崖相变**：小包 100% 通、大于 1420B 瞬间掉底是典型的 PMTU 黑洞（DBG-05） [[11]](https://datatracker.ietf.org/doc/html/rfc4821)；运行数小时后 P999 断崖恶化是泄漏触发临界态切换（Go Mutex 1 ms 饥饿模式，DBG-08）；QPS 仅涨 15% 却 TTFT 跳升 12 倍是 KV Cache 击穿抢占相变点（DBG-17）。
+- **精确的整数秒阶梯延迟（1 秒、3 秒、5 秒、10 秒）**：几乎全部指向协议层或控制面的静态超时常量。TCP SYN 重传序列 1 s + 2 s = 3 s 优先查 conntrack 表满丢首包（DBG-04） [[6]](https://docs.kernel.org/networking/nf_conntrack-sysctl.html)；精确 5000 ms DNS 抖动优先查 `ndots:5` 与 UDP conntrack 竞态（DBG-06）；精确 10 秒 Pod 创建失败优先查准入 Webhook `timeoutSeconds`（DBG-14）。
+- **周期性脉冲或整点毛刺（100 ms、60 秒、每小时 00 分）**：指向后台异步批处理或内核周期配额的硬截断。百毫秒级锯齿查 cgroups v2 `cpu.max` 周期（DBG-01） [[7]](https://docs.kernel.org/admin-guide/cgroup-v2.html)；分钟级集体 D-state 冻结查 Page Cache 脏页硬阈值（DBG-02） [[8]](https://docs.kernel.org/admin-guide/sysctl/vm.html)；整点定时毛刺查 Redis BGSAVE fork 叠加透明大页（DBG-11） [[9]](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)。
+- **按包大小或流量微小增量呈现断崖相变**：小包 100% 通、大于 1420B 瞬间掉底是典型的 PMTU 黑洞（DBG-05） [[10]](https://datatracker.ietf.org/doc/html/rfc4821)；运行数小时后 P999 断崖恶化是泄漏触发临界态切换（Go Mutex 1 ms 饥饿模式，DBG-08）；QPS 仅涨 15% 却 TTFT 跳升 12 倍是 KV Cache 击穿抢占相变点（DBG-17）。
 - **全员报错但单点或底层指标静默**：进程不死却全局 NaN（DBG-18）、全卡 100% 却步时翻倍（DBG-16）、主库零发版 RT 翻 40 倍（DBG-10）、全集群 kubectl 瘫痪但 etcd 盘很闲（DBG-13），均需立刻放弃全局均值视图，转向「按节点 / Rank / SA / 事务维度做分桶差分」。
 
 ![六大故障域「绿灯大盘假象」与「内核/运行时真相计数器」对照矩阵](assets/19-forensics-symptom-atlas/fig-02.svg)
 
 ## 六大高频假线索心理陷阱与反制模式
 
-把 18 起故障里的全部 36 条以上干扰假线索摊开对比，会发现它们背后反复出现的是完全相同的六种认知陷阱。技术栈从 Linux 内核换到 Kubernetes 再换到千卡大模型训练，底层命令换了一套，值班工程师踩坑的心理路径却惊人一致 [[4]](https://sre.google/sre-book/effective-troubleshooting/)。
+把 18 起故障里的全部 36 条以上干扰假线索摊开对比，会发现它们背后反复出现的是完全相同的六种认知陷阱。技术栈从 Linux 内核换到 Kubernetes 再换到千卡大模型训练，底层命令换了一套，值班工程师踩坑的心理路径却惊人一致 [[2]](https://sre.google/sre-book/effective-troubleshooting/)。
 
 ### 陷阱一：分钟级均值与全局平均抹平亚秒级冻结
 
 - **高频命中案例**：DBG-01（cgroups v2 CPU 节流）、DBG-02（脏页同步写回）、DBG-11（Redis fork 与 THP COW）。
 - **迷惑机理**：监控系统默认以 60 秒为步长对利用率取算术平均。只要容器在每个 100 ms 周期内只跑满前 14 ms、其余 86 ms 被迫冻结，汇总到分钟视图上就只剩 1.35/2.0 核的温和读数；只要 NVMe 磁盘在 60 秒窗口内只集中满速刷盘 8 秒，分钟级磁盘繁忙率就永远看起来很体面。这种时间尺度的混叠，让值班人员在第一分钟就把真正的资源瓶颈排除在嫌疑名单之外。
-- **反制动作**：遇到周期性尾延迟毛刺，严禁只看 1 分钟平均利用率。第一时间读取内核自带的微秒级停滞与饱和度计数器——Linux 查 PSI `cpu.pressure`/`io.pressure` 与 `cpu.stat` 节流周期占比 [[8]](https://docs.kernel.org/accounting/psi.html)，Redis 查 `LATENCY LATEST` 与 `latest_fork_usec` [[14]](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)，并用 1 秒粒度或双点间隔差值还原真实的微观阻塞占比。
+- **反制动作**：遇到周期性尾延迟毛刺，严禁只看 1 分钟平均利用率。第一时间读取内核自带的微秒级停滞与饱和度计数器——Linux 查 PSI `cpu.pressure`/`io.pressure` 与 `cpu.stat` 节流周期占比 [[11]](https://docs.kernel.org/accounting/psi.html)，Redis 查 `LATENCY LATEST` 与 `latest_fork_usec` [[9]](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)，并用 1 秒粒度或双点间隔差值还原真实的微观阻塞占比。
 
 ### 陷阱二：探活全绿、低 RSS 与 `df -h` 余量制造的维度失明
 
@@ -75,7 +75,7 @@
 
 - **高频命中案例**：DBG-07（JVM TTSP）、DBG-13（apiserver 无 RV LIST）、DBG-16（单卡 PCIe 降速叠 PFC）、DBG-18（单卡 ECC DBE 传染 NaN）。
 - **迷惑机理**：在存在全局同步屏障（JVM Safepoint、Ring AllReduce、RoCEv2 无损队列反压、共享 apiserver 内存池）的系统里，只需要 1/256 个线程、1/512 张 GPU 卡、1/128 台节点或 1 个辅助控制器 ServiceAccount 出异常，就能在数毫秒到数秒内把告警涂满整个集群。面对铺天盖地的全集群报错，人类直觉会自动滑向「一定是全局共性原因（如代码版本、模型超参、集群容量）」，从而在错误方向白白消耗黄金排障期。
-- **反制动作**：只要看到全集群同步劣化，第一反应是沿着同步屏障逆向做「前置差分」与「离群点扫描」：JVM 开启 `-XX:+SafepointTimeout` 直接点名拖尾线程（DBG-07） [[12]](https://openjdk.org/jeps/312)；K8s 查审计日志按 `user.username` 聚合全量 LIST 频次（DBG-13）；训练集群用 `pdsh` 对所有节点 PCIe `LnkSta`、`dmesg` Xid 做 `sort | uniq -c` 找唯一异类，并在 AllReduce 前置钩子比对各 Rank 梯度有限性（DBG-16、DBG-18） [[16]](https://docs.nvidia.com/deploy/xid-errors/index.html)。
+- **反制动作**：只要看到全集群同步劣化，第一反应是沿着同步屏障逆向做「前置差分」与「离群点扫描」：JVM 开启 `-XX:+SafepointTimeout` 直接点名拖尾线程（DBG-07） [[12]](https://openjdk.org/jeps/312)；K8s 查审计日志按 `user.username` 聚合全量 LIST 频次（DBG-13）；训练集群用 `pdsh` 对所有节点 PCIe `LnkSta`、`dmesg` Xid 做 `sort | uniq -c` 找唯一异类，并在 AllReduce 前置钩子比对各 Rank 梯度有限性（DBG-16、DBG-18） [[13]](https://docs.nvidia.com/deploy/xid-errors/index.html)。
 
 ![单点硬件或内核异常如何跨五层放大为全局告警：以单卡慢链路与同步屏障传染为例](assets/19-forensics-symptom-atlas/fig-04.svg)
 
@@ -90,7 +90,7 @@
 ### 陷阱五：外部依赖与存储底座的「习惯性替罪羊」偏见
 
 - **高频命中案例**：DBG-01（误怪下游 RPC）、DBG-04（误怪后端与安全组）、DBG-06（误怪 CoreDNS 与外部 DNS）、DBG-08（误怪下游推荐）、DBG-10（误怪主从延迟）、DBG-12（误怪 Broker 磁盘）、DBG-13（误怪 etcd）。
-- **迷惑机理**：当本服务延迟飙升时，客户端侧打点的 RPC 耗时往往同步抬头。原因很隐蔽：本进程被 CPU 节流冻结、Mutex 饥饿排队或 conntrack 丢 SYN 时，计时器早在发包前或等回调期间就已经在空转，导致下游在监控曲线上看起来像「跟着一起变慢了」。跨团队拉群互相甩锅，通常要白白消耗 20 至 40 分钟 [[6]](https://sre.google/sre-book/managing-incidents/)。
+- **迷惑机理**：当本服务延迟飙升时，客户端侧打点的 RPC 耗时往往同步抬头。原因很隐蔽：本进程被 CPU 节流冻结、Mutex 饥饿排队或 conntrack 丢 SYN 时，计时器早在发包前或等回调期间就已经在空转，导致下游在监控曲线上看起来像「跟着一起变慢了」。跨团队拉群互相甩锅，通常要白白消耗 20 至 40 分钟 [[14]](https://sre.google/sre-book/managing-incidents/)。
 - **反制动作**：把「客户端视角」与「服务端视角」强制切分对比。在发消息叫醒下游团队之前，先花 30 秒验证一条能直接洗清或坐实外部依赖的硬指标：查下游服务端自身 P99（DBG-01）、本机 `conntrack -S` 与 `tcpdump` 确认包是否发出（DBG-04、DBG-06）、查 etcd `wal_fsync` 与 Broker `iostat` 确认存储底座是否真忙（DBG-12、DBG-13）、查 `SHOW REPLICA STATUS` 确认是否真的发生主从延迟回源（DBG-10）。
 
 ### 陷阱六：默认参数、线性外推与隐藏双根因的非线性悬崖
@@ -101,11 +101,11 @@
 
 ## 跨层取证命令速查矩阵
 
-一线值班最忌把破坏性操作与只读取证混在一起执行。下面按六大故障域提供可直接复制的命令清单，严格分为「30 秒只读取证保全」与「60 秒在线止血缓解及护栏」两档；保全命令通过子 shell 一次性输出到带时间戳目录 `/var/tmp/dbg-<域>-<UTC>`，不依赖可能失明的监控大盘 [[2]](https://www.brendangregg.com/linuxperf.html) [[5]](https://sre.google/sre-book/emergency-response/)。
+一线值班最忌把破坏性操作与只读取证混在一起执行。下面按六大故障域提供可直接复制的命令清单，严格分为「30 秒只读取证保全」与「60 秒在线止血缓解及护栏」两档；保全命令通过子 shell 一次性输出到带时间戳目录 `/var/tmp/dbg-<域>-<UTC>`，不依赖可能失明的监控大盘 [[4]](https://www.brendangregg.com/linuxperf.html) [[3]](https://sre.google/sre-book/emergency-response/)。
 
 ### 1. Linux 系统与内核域（DBG-01 至 DBG-03）
 
-只读取证保全（30 秒内完成，纯读 `/sys` 与 `/proc`） [[7]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[8]](https://docs.kernel.org/accounting/psi.html) [[9]](https://docs.kernel.org/admin-guide/sysctl/vm.html)：
+只读取证保全（30 秒内完成，纯读 `/sys` 与 `/proc`） [[7]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[11]](https://docs.kernel.org/accounting/psi.html) [[8]](https://docs.kernel.org/admin-guide/sysctl/vm.html)：
 
 ```bash
 OUT="/var/tmp/dbg-os-$(date -u +%Y%m%dT%H%M%SZ)" && mkdir -p "$OUT"
@@ -139,7 +139,7 @@ sync && echo 2 > /proc/sys/vm/drop_caches
 
 ### 2. 网络与边界域（DBG-04 至 DBG-06）
 
-只读取证保全（30 秒内完成，覆盖 conntrack、路径 MTU 探测、DNS 与端口池） [[10]](https://docs.kernel.org/networking/nf_conntrack-sysctl.html) [[11]](https://datatracker.ietf.org/doc/html/rfc4821)：
+只读取证保全（30 秒内完成，覆盖 conntrack、路径 MTU 探测、DNS 与端口池） [[6]](https://docs.kernel.org/networking/nf_conntrack-sysctl.html) [[10]](https://datatracker.ietf.org/doc/html/rfc4821)：
 
 ```bash
 OUT="/var/tmp/dbg-net-$(date -u +%Y%m%dT%H%M%SZ)" && mkdir -p "$OUT"
@@ -169,7 +169,7 @@ sysctl -w net.ipv4.ip_local_port_range="10240 65000"
 
 ### 3. 语言运行时域：JVM / Go / HTTP/2（DBG-07 至 DBG-09）
 
-只读取证保全（30 秒内完成，禁用会造成秒级停顿的全量 `jmap -dump`） [[12]](https://openjdk.org/jeps/312) [[13]](https://go.dev/doc/diagnostics)：
+只读取证保全（30 秒内完成，禁用会造成秒级停顿的全量 `jmap -dump`） [[12]](https://openjdk.org/jeps/312) [[15]](https://go.dev/doc/diagnostics)：
 
 ```bash
 OUT="/var/tmp/dbg-rt-$(date -u +%Y%m%dT%H%M%SZ)" && mkdir -p "$OUT"
@@ -195,7 +195,7 @@ VIP="${VIP:-10.42.18.22}"
 
 ### 4. 存储与数据面域：MySQL / Redis / Kafka（DBG-10 至 DBG-12）
 
-只读取证保全（30 秒内完成，严禁高峰期对主库跑 `ANALYZE TABLE` 或对 Redis 执行 `KEYS *`） [[14]](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)：
+只读取证保全（30 秒内完成，严禁高峰期对主库跑 `ANALYZE TABLE` 或对 Redis 执行 `KEYS *`） [[9]](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)：
 
 ```bash
 OUT="/var/tmp/dbg-data-$(date -u +%Y%m%dT%H%M%SZ)" && mkdir -p "$OUT"
@@ -224,7 +224,7 @@ echo never > /sys/kernel/mm/transparent_hugepage/enabled && redis-cli CONFIG SET
 
 ### 5. 云原生与平台控制面域（DBG-13 至 DBG-15）
 
-只读取证保全（30 秒内完成，直查 apiserver 指标、审计日志、Webhook 策略与节点 inode/句柄） [[15]](https://kubernetes.io/docs/tasks/debug/debug-cluster/)：
+只读取证保全（30 秒内完成，直查 apiserver 指标、审计日志、Webhook 策略与节点 inode/句柄） [[16]](https://kubernetes.io/docs/tasks/debug/debug-cluster/)：
 
 ```bash
 OUT="/var/tmp/dbg-k8s-$(date -u +%Y%m%dT%H%M%SZ)" && mkdir -p "$OUT"
@@ -255,7 +255,7 @@ find /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots -name 
 
 ### 6. AI 基础设施与 GPU 域（DBG-16 至 DBG-18）
 
-只读取证保全（30 秒内完成，借助 `pdsh` 全集群离群点差分定位唯一故障卡） [[16]](https://docs.nvidia.com/deploy/xid-errors/index.html)：
+只读取证保全（30 秒内完成，借助 `pdsh` 全集群离群点差分定位唯一故障卡） [[13]](https://docs.nvidia.com/deploy/xid-errors/index.html)：
 
 ```bash
 OUT="/var/tmp/dbg-ai-$(date -u +%Y%m%dT%H%M%SZ)" && mkdir -p "$OUT"
@@ -375,22 +375,37 @@ python3 tools/check_book.py --all
 
 ## 参考文献
 
-[1] Brendan Gregg. The USE Method. (https://www.brendangregg.com/usemethod.html)
-[2] Brendan Gregg. Linux Performance. (https://www.brendangregg.com/linuxperf.html)
-[3] Brendan Gregg. Systems Performance: Enterprise and the Cloud (2nd Edition). (https://www.brendangregg.com/systems-performance-2nd-edition-book.html)
-[4] Chris Jones, Todd Underwood, Shylaja Nukala. Effective Troubleshooting — Site Reliability Engineering (Google SRE Book, Chapter 12). (https://sre.google/sre-book/effective-troubleshooting/)
-[5] Andrew Stribblehill. Emergency Response — Site Reliability Engineering (Google SRE Book, Chapter 13). (https://sre.google/sre-book/emergency-response/)
-[6] Andrew Stribblehill. Managing Incidents — Site Reliability Engineering (Google SRE Book, Chapter 14). (https://sre.google/sre-book/managing-incidents/)
-[7] The Linux Kernel documentation. Control Group v2 (cgroups v2). (https://docs.kernel.org/admin-guide/cgroup-v2.html)
-[8] The Linux Kernel documentation. PSI - Pressure Stall Information. (https://docs.kernel.org/accounting/psi.html)
-[9] The Linux Kernel documentation. Documentation for /proc/sys/vm/. (https://docs.kernel.org/admin-guide/sysctl/vm.html)
-[10] The Linux Kernel documentation. Netfilter conntrack Sysctl Variables. (https://docs.kernel.org/networking/nf_conntrack-sysctl.html)
-[11] M. Mathis, J. Heffner. RFC 4821: Packetization Layer Path MTU Discovery (PLPMTUD). (https://datatracker.ietf.org/doc/html/rfc4821)
-[12] OpenJDK. JEP 312: Thread-Local Handshakes. (https://openjdk.org/jeps/312)
-[13] The Go Programming Language. Diagnostics. (https://go.dev/doc/diagnostics)
-[14] Redis Documentation. Redis latency monitoring framework. (https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)
-[15] Kubernetes Documentation. Debug Running Pods and Clusters. (https://kubernetes.io/docs/tasks/debug/debug-cluster/)
-[16] NVIDIA Documentation. Xid Errors. (https://docs.nvidia.com/deploy/xid-errors/index.html)
+[1] Brendan Gregg. The USE Method. [https://www.brendangregg.com/usemethod.html](https://www.brendangregg.com/usemethod.html)
+
+[2] Chris Jones, Todd Underwood, Shylaja Nukala. Effective Troubleshooting — Site Reliability Engineering (Google SRE Book, Chapter 12). [https://sre.google/sre-book/effective-troubleshooting/](https://sre.google/sre-book/effective-troubleshooting/)
+
+[3] Andrew Stribblehill. Emergency Response — Site Reliability Engineering (Google SRE Book, Chapter 13). [https://sre.google/sre-book/emergency-response/](https://sre.google/sre-book/emergency-response/)
+
+[4] Brendan Gregg. Linux Performance. [https://www.brendangregg.com/linuxperf.html](https://www.brendangregg.com/linuxperf.html)
+
+[5] Brendan Gregg. Systems Performance: Enterprise and the Cloud (2nd Edition). [https://www.brendangregg.com/systems-performance-2nd-edition-book.html](https://www.brendangregg.com/systems-performance-2nd-edition-book.html)
+
+[6] The Linux Kernel documentation. Netfilter conntrack Sysctl Variables. [https://docs.kernel.org/networking/nf_conntrack-sysctl.html](https://docs.kernel.org/networking/nf_conntrack-sysctl.html)
+
+[7] The Linux Kernel documentation. Control Group v2 (cgroups v2). [https://docs.kernel.org/admin-guide/cgroup-v2.html](https://docs.kernel.org/admin-guide/cgroup-v2.html)
+
+[8] The Linux Kernel documentation. Documentation for /proc/sys/vm/. [https://docs.kernel.org/admin-guide/sysctl/vm.html](https://docs.kernel.org/admin-guide/sysctl/vm.html)
+
+[9] Redis Documentation. Redis latency monitoring framework. [https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)
+
+[10] M. Mathis, J. Heffner. RFC 4821: Packetization Layer Path MTU Discovery (PLPMTUD). [https://datatracker.ietf.org/doc/html/rfc4821](https://datatracker.ietf.org/doc/html/rfc4821)
+
+[11] The Linux Kernel documentation. PSI - Pressure Stall Information. [https://docs.kernel.org/accounting/psi.html](https://docs.kernel.org/accounting/psi.html)
+
+[12] OpenJDK. JEP 312: Thread-Local Handshakes. [https://openjdk.org/jeps/312](https://openjdk.org/jeps/312)
+
+[13] NVIDIA Documentation. Xid Errors. [https://docs.nvidia.com/deploy/xid-errors/index.html](https://docs.nvidia.com/deploy/xid-errors/index.html)
+
+[14] Andrew Stribblehill. Managing Incidents — Site Reliability Engineering (Google SRE Book, Chapter 14). [https://sre.google/sre-book/managing-incidents/](https://sre.google/sre-book/managing-incidents/)
+
+[15] The Go Programming Language. Diagnostics. [https://go.dev/doc/diagnostics](https://go.dev/doc/diagnostics)
+
+[16] Kubernetes Documentation. Debug Running Pods and Clusters. [https://kubernetes.io/docs/tasks/debug/debug-cluster/](https://kubernetes.io/docs/tasks/debug/debug-cluster/)
 
 ---
 

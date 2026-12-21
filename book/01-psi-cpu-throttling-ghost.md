@@ -33,7 +33,7 @@ some avg10=44.0 avg60=38.20 avg300=21.40 total=91844210
 
 这五行输出已经把内核层的调度真相暴露无遗。第一行 `200000 100000` 是 `cpu.max` 的标准格式 `$MAX $PERIOD`（单位微秒），表示该容器每 100000 微秒（100 ms）最多消耗 200000 微秒（200 ms）的 CPU 核时。第二至第四行取自 `cpu.stat`：在过去统计的 600 个有效活跃周期（按 100 ms 计约 60 秒）里，有 370 个周期配额归零被强行截断，累计受限阻塞时间 `throttled_usec` 为 25308000 微秒（25.308 秒）。第五行来自 `cpu.pressure` 的 PSI 视图，`some avg10=44.0`、`avg60=38.20`、`avg300=21.40` 清晰呈现了停滞压力在近 5 分钟内持续爬坡的趋势，累计停滞时间 `total` 达到 91844210 微秒（约 91.84 秒）。
 
-第二组快照采自宿主机侧的 `mpstat` 与 `/proc/loadavg`，用于评估物理机全局算力水位与队列积压 [[6]](https://docs.kernel.org/filesystems/proc.html) [[13]](https://www.brendangregg.com/linuxperf.html)：
+第二组快照采自宿主机侧的 `mpstat` 与 `/proc/loadavg`，用于评估物理机全局算力水位与队列积压 [[3]](https://docs.kernel.org/filesystems/proc.html) [[4]](https://www.brendangregg.com/linuxperf.html)：
 
 ```text
 $ mpstat -P ALL 1 1 | head -n 4 && cat /proc/loadavg
@@ -43,7 +43,7 @@ Loadavg: 11.24 10.88 9.91 3/1420 88412 (64 vCPU host)
 
 宿主机配备 64 个逻辑核心，`mpstat` 汇总行显示用户态占比 27.40%、内核态占比 7.40%、I/O 等待仅 0.18%、空闲占比高达 65.02%，综合繁忙率 35.09%。`/proc/loadavg` 报告 1 分钟、5 分钟、15 分钟平均负载分别为 11.24、10.88、9.91，当前瞬间处于可运行状态的内核调度实体仅 3 个（总线程数 1420），远低于 64 核的饱和红线。从宿主机视角看，这台物理机完全称得上「风平浪静」。
 
-第三组快照采自 `checkout-api` Java 进程内部的 JVM 垃圾回收统计以及本地暴露的下游依赖探针 [[15]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html)：
+第三组快照采自 `checkout-api` Java 进程内部的 JVM 垃圾回收统计以及本地暴露的下游依赖探针 [[5]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html)：
 
 ```text
 $ jstat -gcutil $(pgrep -f checkout-api) 1000 1 && curl -s localhost:9090/downstream_p99
@@ -99,7 +99,7 @@ jstat -gcutil "$PID" 1000 3 > "$OUT/jstat_gcutil.txt"
 curl -s --max-time 2 localhost:9090/downstream_p99 > "$OUT/downstream_p99.txt"
 ```
 
-这段脚本有两个设计细节在真实生产排障中非常关键。第一，通过 `/proc/${PID}/cgroup` 精确反查容器在宿主机 cgroups v2 统一层级树（Unified Hierarchy，`0::/...`）中的真实路径，避免在宿主机侧直接翻找一长串容器 ID；在容器内部执行时如果启用了 cgroup namespace，则直接读 `/sys/fs/cgroup/` 即可（老旧节点若仍停留在 cgroups v1，则需改查 `/sys/fs/cgroup/cpu/` 下的 `cpu.cfs_quota_us`、`cpu.cfs_period_us` 与 `cpu.stat`，其节流语义与 v2 的 `cpu.max` 等价，但缺少原生的 cgroup 级 PSI 文件）[[7]](https://man7.org/linux/man-pages/man7/cgroups.7.html)。第二，`cpu.stat` 中的 `nr_periods`、`nr_throttled` 和 `throttled_usec` 均为自容器启动以来的单调递增累计值，仅凭单次快照容易受到历史累计值的干扰，间隔 10 秒抓取两次后做差值，就能精确算出故障当下的实时节流率与平均冻结时长。
+这段脚本有两个设计细节在真实生产排障中非常关键。第一，通过 `/proc/${PID}/cgroup` 精确反查容器在宿主机 cgroups v2 统一层级树（Unified Hierarchy，`0::/...`）中的真实路径，避免在宿主机侧直接翻找一长串容器 ID；在容器内部执行时如果启用了 cgroup namespace，则直接读 `/sys/fs/cgroup/` 即可（老旧节点若仍停留在 cgroups v1，则需改查 `/sys/fs/cgroup/cpu/` 下的 `cpu.cfs_quota_us`、`cpu.cfs_period_us` 与 `cpu.stat`，其节流语义与 v2 的 `cpu.max` 等价，但缺少原生的 cgroup 级 PSI 文件）[[6]](https://man7.org/linux/man-pages/man7/cgroups.7.html)。第二，`cpu.stat` 中的 `nr_periods`、`nr_throttled` 和 `throttled_usec` 均为自容器启动以来的单调递增累计值，仅凭单次快照容易受到历史累计值的干扰，间隔 10 秒抓取两次后做差值，就能精确算出故障当下的实时节流率与平均冻结时长。
 
 ### 1 分钟业务止血动作与安全边界
 
@@ -137,7 +137,7 @@ downstream_rpc_p99_ms=8.4  # healthy
 
 ### 第 5 分钟：证伪假线索一（JVM GC 停顿与元空间告警错觉）
 
-排除外部依赖后，嫌疑缩小到 `checkout-api` 进程内部。对于 Java 服务，最常见导致百毫秒级周期性卡顿的元凶是 GC Stop-The-World 或 Safepoint TTSP（Time To Safepoint）停顿。审视快照 [3] 中的 `jstat -gcutil` 采样输出 [[15]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html)：
+排除外部依赖后，嫌疑缩小到 `checkout-api` 进程内部。对于 Java 服务，最常见导致百毫秒级周期性卡顿的元凶是 GC Stop-The-World 或 Safepoint TTSP（Time To Safepoint）停顿。审视快照 [3] 中的 `jstat -gcutil` 采样输出 [[5]](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html)：
 
 ```text
   S0     S1     E      O      M     CCS    YGC     YGCT    FGC    FGCT     GCT
@@ -156,7 +156,7 @@ downstream_rpc_p99_ms=8.4  # healthy
 
 既然外部 RPC 健康、JVM 内部也没有长停顿，那么进程耗时必然卡在操作系统层面。操作系统的 CPU 延迟来源主要有两类：一是宿主机全局算力耗尽或个别核被硬中断/软中断（`hi`/`si`）打死导致核间失衡；二是进程本身受到容器级调度约束（cgroups 配额或 `cpuset` 绑核限制）。
 
-检查快照 [2] 的宿主机采样输出 [[6]](https://docs.kernel.org/filesystems/proc.html) [[14]](https://www.brendangregg.com/blog/2017-08-08/linux-load-averages.html)：
+检查快照 [2] 的宿主机采样输出 [[3]](https://docs.kernel.org/filesystems/proc.html) [[7]](https://www.brendangregg.com/blog/2017-08-08/linux-load-averages.html)：
 
 ```text
 Average:     all   27.40    0.00    7.40    0.18    0.00   65.02  # busy=35.09%
@@ -166,14 +166,14 @@ Loadavg: 11.24 10.88 9.91 3/1420 88412 (64 vCPU host)
 把这组数据拆开核查三个常见宿主机隐患：
 
 1. **全局算力余量**：64 核宿主机汇总 `idle = 65.02%`，繁忙率 35.09%，折合全机仅消耗约 22.5 个核的算力，剩余超过 41 个空闲逻辑核。`/proc/loadavg` 1 分钟均值为 11.24，核均负载仅 $`11.24 / 64 \approx 0.176`$，远未达到 0.7–1.0 的排队临界区。
-2. **D 状态不可中断睡眠排查**：Linux 的 load average 同时统计 `TASK_RUNNING` 线程与 `TASK_UNINTERRUPTIBLE`（D 状态，常见于磁盘或 NFS 同步 I/O 阻塞）线程 [[14]](https://www.brendangregg.com/blog/2017-08-08/linux-load-averages.html)。快照显示 `iowait = 0.18%`，且 `ps -eo stat,comm | grep '^D'` 输出为空，说明不存在磁盘写回阻塞导致的集体卡死（此类问题详见本系列后续的脏页写回章节）。
+2. **D 状态不可中断睡眠排查**：Linux 的 load average 同时统计 `TASK_RUNNING` 线程与 `TASK_UNINTERRUPTIBLE`（D 状态，常见于磁盘或 NFS 同步 I/O 阻塞）线程 [[7]](https://www.brendangregg.com/blog/2017-08-08/linux-load-averages.html)。快照显示 `iowait = 0.18%`，且 `ps -eo stat,comm | grep '^D'` 输出为空，说明不存在磁盘写回阻塞导致的集体卡死（此类问题详见本系列后续的脏页写回章节）。
 3. **单核打满与中断偏斜排查**：全局平均 35% 有时会掩盖「0 号核被网卡软中断跑满 100%、其余 63 核空闲」的偏斜故障。在现场展开 `mpstat -P ALL 1 1` 全部 64 行输出并检查 `/proc/softirqs` 后确认：各核心利用率均匀分布在 25%–45% 之间，没有任何单核 `%soft` 或 `%irq` 超过 5%，`checkout-api` 的 `Cpus_allowed_list` 为 `0-63`（未做窄范围 `cpuset` 绑核）。
 
 至此，宿主机全局饱和、磁盘 I/O 阻塞、网卡软中断偏核、窄核绑定四条系统级假说全部出局。一个逻辑矛盾浮出水面：物理机有 40 多个核闲着，进程既没等下游也没做 GC，线程到底在等什么？
 
 ### 第 11 至 14 分钟：锁定调度队列延迟并直击 cgroups v2 配额墙
 
-面对「整机很闲但进程很慢」的反直觉悖论，Linux 内核提供了两把直指线程调度延迟的手术刀：`/proc/<pid>/schedstat` 与基于 eBPF 的 `runqlat`（或 `perf sched latency`）[[5]](https://docs.kernel.org/scheduler/sched-stats.html) [[16]](https://github.com/iovisor/bcc/blob/master/tools/runqlat_example.txt)。
+面对「整机很闲但进程很慢」的反直觉悖论，Linux 内核提供了两把直指线程调度延迟的手术刀：`/proc/<pid>/schedstat` 与基于 eBPF 的 `runqlat`（或 `perf sched latency`）[[8]](https://docs.kernel.org/scheduler/sched-stats.html) [[9]](https://github.com/iovisor/bcc/blob/master/tools/runqlat_example.txt)。
 
 读取 `/proc/<pid>/schedstat` 返回三个以空格分隔的整数（单位纳秒和次数）：
 
@@ -181,7 +181,7 @@ Loadavg: 11.24 10.88 9.91 3/1420 88412 (64 vCPU host)
 <sum_exec_runtime_ns> <run_delay_ns> <pcount>
 ```
 
-其中第一项是进程实际在 CPU 上运行的时间，第二项 `run_delay` 是进程处于可运行状态、却在调度队列里干等 CPU 的累计等待时间，第三项是调度切换次数。故障期对 `checkout-api` 主工作线程池连续采样 10 秒做差值，发现多个工作线程的 `run_delay` 增量竟然高达运行时间 `sum_exec_runtime` 的 4–6 倍。紧接着运行 BCC 工具 `runqlat -p $(pgrep -f checkout-api) 5 1` 观测运行队列等待延迟直方图 [[16]](https://github.com/iovisor/bcc/blob/master/tools/runqlat_example.txt)，分布呈现出极其刺眼的双峰结构：第一峰落在 16–64 微秒（配额未耗尽时的正常调度），第二峰赫然堆积在 65536–131072 微秒（65–131 ms）区间。
+其中第一项是进程实际在 CPU 上运行的时间，第二项 `run_delay` 是进程处于可运行状态、却在调度队列里干等 CPU 的累计等待时间，第三项是调度切换次数。故障期对 `checkout-api` 主工作线程池连续采样 10 秒做差值，发现多个工作线程的 `run_delay` 增量竟然高达运行时间 `sum_exec_runtime` 的 4–6 倍。紧接着运行 BCC 工具 `runqlat -p $(pgrep -f checkout-api) 5 1` 观测运行队列等待延迟直方图 [[9]](https://github.com/iovisor/bcc/blob/master/tools/runqlat_example.txt)，分布呈现出极其刺眼的双峰结构：第一峰落在 16–64 微秒（配额未耗尽时的正常调度），第二峰赫然堆积在 65536–131072 微秒（65–131 ms）区间。
 
 全宿主机层面的运行队列明明几乎为空，唯独 `checkout-api` 自己的线程出现大规模 65–130 ms 级别的 `run_delay`，在 Linux 调度器里只有一种机制能制造出这种「精准针对单一容器的周期性百毫秒冰冻」：cgroups CFS 带宽控制。
 
@@ -204,9 +204,9 @@ some avg10=44.0 avg60=38.20 avg300=21.40 total=91844210
 
 ### Linux CFS 带宽控制内核机理
 
-在 cgroups v2 的统一层级树下，为容器配置 `cpu.max = 200000 100000` 会在内核对应 `task_group` 的 `struct cfs_bandwidth` 结构体中写入两个核心参数：单周期配额 `quota = 200 ms` 与统计周期 `period = 100 ms`（对应 Kubernetes Pod YAML 中常见的 `resources.limits.cpu: "2"`，kubelet 与容器运行时默认按 100 ms 周期折算 `quota`）[[1]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[3]](https://docs.kernel.org/scheduler/sched-bwc.html) [[8]](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)。
+在 cgroups v2 的统一层级树下，为容器配置 `cpu.max = 200000 100000` 会在内核对应 `task_group` 的 `struct cfs_bandwidth` 结构体中写入两个核心参数：单周期配额 `quota = 200 ms` 与统计周期 `period = 100 ms`（对应 Kubernetes Pod YAML 中常见的 `resources.limits.cpu: "2"`，kubelet 与容器运行时默认按 100 ms 周期折算 `quota`）[[1]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[10]](https://docs.kernel.org/scheduler/sched-bwc.html) [[11]](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)。
 
-为了避免 64 个物理核心每执行几微秒就去争抢同一个全局自旋锁来扣减配额，Linux 内核在 `kernel/sched/fair.c` 中设计了两级配额分发架构 [[3]](https://docs.kernel.org/scheduler/sched-bwc.html) [[4]](https://docs.kernel.org/scheduler/sched-design-CFS.html)：
+为了避免 64 个物理核心每执行几微秒就去争抢同一个全局自旋锁来扣减配额，Linux 内核在 `kernel/sched/fair.c` 中设计了两级配额分发架构 [[10]](https://docs.kernel.org/scheduler/sched-bwc.html) [[12]](https://docs.kernel.org/scheduler/sched-design-CFS.html)：
 
 - **第一级：全局配额池（`cfs_bandwidth.runtime`）**。内核为该 cgroup 启动一个高精度定时器 `period_timer`（`hrtimer`），每经过 `period`（100 ms）触发一次 `do_sched_cfs_period_timer()`，将全局池 `runtime` 补满至 `quota`（200 ms）；如果之前存在被冻结的运行队列，则调用 `unthrottle_cfs_rq()` 将其重新挂回父级调度域并唤醒排队线程。
 - **第二级：每核局部配额切片（`cfs_rq.runtime_remaining`）**。当某个核心上的容器线程需要执行而该核局部配额不足时，内核调用 `assign_cfs_rq_runtime()` 向全局池批发一小块时间片，默认步长由内核参数 `kernel.sched_cfs_bandwidth_slice_us` 控制（通常为 5000 微秒，即 5 ms）。线程在本地核心消费完这 5 ms 后再去全局池申请下一块切片。
@@ -215,7 +215,7 @@ some avg10=44.0 avg60=38.20 avg300=21.40 total=91844210
 
 这套两级批发的精妙之处在于极大降低了多核锁竞争，但它在「多核宿主机 + 高并发多线程容器 + 窄 CPU 配额」的组合下，会瞬间暴露出一个反直觉的物理事实：**CPU 配额是按所有活跃核心的核时累加扣减的，而恢复周期却是按单调流逝的挂钟时间等待的**。
 
-在 `checkout-api` 的现场配置里，宿主机有 64 核，容器运行的是默认开启了 32 个业务工作线程（外加 Netty I/O 线程、日志异步刷盘线程与 JIT/GC 辅助线程）的 Java 应用。虽然容器的 `limits.cpu` 是 2 核，但如果没有显式开启 CPU Manager 的 `static` 绑核策略 [[10]](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/)，内核调度器可以把这 32 个线程同时分散调度到宿主机上的 16 个甚至更多空闲逻辑核上并行奔跑。
+在 `checkout-api` 的现场配置里，宿主机有 64 核，容器运行的是默认开启了 32 个业务工作线程（外加 Netty I/O 线程、日志异步刷盘线程与 JIT/GC 辅助线程）的 Java 应用。虽然容器的 `limits.cpu` 是 2 核，但如果没有显式开启 CPU Manager 的 `static` 绑核策略 [[13]](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/)，内核调度器可以把这 32 个线程同时分散调度到宿主机上的 16 个甚至更多空闲逻辑核上并行奔跑。
 
 ![100ms 配额周期内 32 个线程前 14ms 耗尽预算并冻结 86ms](assets/01-psi-cpu-throttling-ghost/fig-01.svg)
 
@@ -227,8 +227,8 @@ some avg10=44.0 avg60=38.20 avg300=21.40 total=91844210
 
 排查 cgroups CPU 节流时，必须顺手执行 `uname -r` 核对宿主机内核版本，因为不同代际的 Linux 内核在 CFS 带宽控制上存在两项极具影响力的行为差异：
 
-1. **Linux 4.18 至 5.3 的局部切片过期缺陷（低负载高节流回归）**。2018 年 Linux 4.18 合入了修复带宽定时器时钟漂移的补丁（commit `512ac999d275`），意外重新激活了每核局部切片过期回收逻辑 [[11]](https://github.com/kubernetes/kubernetes/issues/67577)。在 64 核高密物理机上，如果一个高线程数容器有 20 个线程在短时间内分散运行在 20 个不同核上，每个核都会从全局池领走 5 ms 切片（合计预支 100 ms）；哪怕每个线程只执行了 0.2 ms 就因等待 I/O 进入睡眠，剩余 4.8 ms 的局部切片若在周期边界过期被丢弃，就会造成严重的配额「空耗」。这就解释了著名的 Kubernetes Issue #67577 现象：容器平均 CPU 用量远低于限额，甚至几乎没有突发并发，节流率依然居高不下 [[11]](https://github.com/kubernetes/kubernetes/issues/67577)。上游社区随后在 Linux 5.4 通过 commit `de53fd7aed` 移除了每核局部切片的周期过期逻辑并大量回溯移植到各发行版长期支持内核。
-2. **现代内核（Linux 5.14+）的真实突发撞墙与 `cpu.max.burst` 破局**。即便宿主机已经升级到修复了切片过期的 5.15 或 6.x 内核，**真实的微突发并行消费依然会触发本文所见的 86 ms 周期冻结**——只要瞬时并行核数超过 `quota / period` 且单突发总算力耗尽 200 ms 配额，硬周期边界就必然生效。针对这种「常态均值很低、偶尔短时突发」的在线业务痛点，Linux 5.14 合入了可突发 CFS 带宽控制器（commit `f4183717b370`），在 cgroups v2 中新增 `cpu.max.burst` 接口（单位微秒，取值范围 $`[0, \text{quota}]`$，默认值为 0）[[1]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[3]](https://docs.kernel.org/scheduler/sched-bwc.html) [[12]](https://lwn.net/Articles/844976/)。当容器在前若干个相对空闲的 100 ms 周期内没有用完 200 ms 配额时，结余配额可以存入突发缓冲桶（上限为 `cpu.max.burst`）；等到突发流量到来时，容器单周期最高可支取 $`\text{quota} + \text{burst}`$ 的算力，从而吸收 10–30 ms 级别的短时微突发而不触发冻结，同时在长周期时间窗口内依然严格遵守平均 2 核的配额契约。
+1. **Linux 4.18 至 5.3 的局部切片过期缺陷（低负载高节流回归）**。2018 年 Linux 4.18 合入了修复带宽定时器时钟漂移的补丁（commit `512ac999d275`），意外重新激活了每核局部切片过期回收逻辑 [[14]](https://github.com/kubernetes/kubernetes/issues/67577)。在 64 核高密物理机上，如果一个高线程数容器有 20 个线程在短时间内分散运行在 20 个不同核上，每个核都会从全局池领走 5 ms 切片（合计预支 100 ms）；哪怕每个线程只执行了 0.2 ms 就因等待 I/O 进入睡眠，剩余 4.8 ms 的局部切片若在周期边界过期被丢弃，就会造成严重的配额「空耗」。这就解释了著名的 Kubernetes Issue #67577 现象：容器平均 CPU 用量远低于限额，甚至几乎没有突发并发，节流率依然居高不下 [[14]](https://github.com/kubernetes/kubernetes/issues/67577)。上游社区随后在 Linux 5.4 通过 commit `de53fd7aed` 移除了每核局部切片的周期过期逻辑并大量回溯移植到各发行版长期支持内核。
+2. **现代内核（Linux 5.14+）的真实突发撞墙与 `cpu.max.burst` 破局**。即便宿主机已经升级到修复了切片过期的 5.15 或 6.x 内核，**真实的微突发并行消费依然会触发本文所见的 86 ms 周期冻结**——只要瞬时并行核数超过 `quota / period` 且单突发总算力耗尽 200 ms 配额，硬周期边界就必然生效。针对这种「常态均值很低、偶尔短时突发」的在线业务痛点，Linux 5.14 合入了可突发 CFS 带宽控制器（commit `f4183717b370`），在 cgroups v2 中新增 `cpu.max.burst` 接口（单位微秒，取值范围 $`[0, \text{quota}]`$，默认值为 0）[[1]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[10]](https://docs.kernel.org/scheduler/sched-bwc.html) [[15]](https://lwn.net/Articles/844976/)。当容器在前若干个相对空闲的 100 ms 周期内没有用完 200 ms 配额时，结余配额可以存入突发缓冲桶（上限为 `cpu.max.burst`）；等到突发流量到来时，容器单周期最高可支取 $`\text{quota} + \text{burst}`$ 的算力，从而吸收 10–30 ms 级别的短时微突发而不触发冻结，同时在长周期时间窗口内依然严格遵守平均 2 核的配额契约。
 
 此外，在 Java 运行时层面还叠加了一层容器感知失配：现代 JDK（JDK 8u191+、JDK 11/17/21）默认启用 `-XX:+UseContainerSupport`，会根据 `cpu.max` 向上取整计算可见核数（2 核）。但业务代码里往往写死了 Tomcat `maxThreads=200`、自建业务线程池 `corePoolSize=32` 或外部配置文件注入的并发参数，彻底绕过了 JVM 的容器核数感知。于是应用层按「大并发多线程」调度，内核层按「2 核硬配额」截断，两者在 100 ms 边界剧烈相撞。
 
@@ -367,8 +367,8 @@ perf sched record -p $(pgrep -f checkout-api) -- sleep 5 && perf sched latency -
 
 从单点止血走向长期免疫，需要同时改写容器编排规范、内核参数、运行时线程池和可观测性告警规则。每一项改造都有明确的适用边界，切忌不加区分地全集群一刀切：
 
-1. **延迟敏感型在线服务：以 `requests.cpu`（`cpu.weight`）保下限，审慎移除盲目硬 `limits.cpu`**。在 Kubernetes 中，`requests.cpu` 映射为 cgroups v2 的 `cpu.weight`（相对权重，只在宿主机 CPU 真实发生竞争时按比例切分算力，整机空闲时允许容器自由借用闲置核），而 `limits.cpu` 映射为 `cpu.max`（绝对硬天花板，即便宿主机有 40 个核空闲也强行截断）[[1]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[8]](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)。对于 `checkout-api` 这类微突发明显、P99 SLO 严格的在线 API 服务，行业最佳实践是在同质在线节点池中只设置合理的 `requests.cpu` 并移除 `limits.cpu`（Pod 归属 `Burstable` QoS 等级 [[9]](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/)），由节点调度器严格控制整机 `requests` 总和不超卖（例如不超过物理核数的 80%）。这样在突发期容器可以顺滑借用同机闲置核心吸收 14 ms 峰值，而在整机繁忙期 `cpu.weight` 依然能保住其最低 2 核的份额，不会饿死邻居。
-2. **多租户或混部强隔离场景：启用 `cpu.max.burst` 或 `Guaranteed` 静核绑定**。如果节点同时混部了批处理计算、离线训练或不可信多租户负载，必须保留 `limits.cpu` 防止单个异常死循环进程打满整机。此时有两条技术路径可选：其一是在 Linux 5.14+ 内核上配置 `cpu.max.burst`（建议起步设为 `quota` 的 50%–100%，例如 `cpu.max = 200000 100000` 配合 `cpu.max.burst = 200000`，容许单次微突发瞬时借用前序闲置周期的结余配额）[[3]](https://docs.kernel.org/scheduler/sched-bwc.html) [[12]](https://lwn.net/Articles/844976/)；其二是对极端超低延迟核心链路（例如高频撮合或核心网关），采用 Kubernetes `Guaranteed` QoS（`requests == limits` 且为整数核）叠加 kubelet CPU Manager `static` 策略，为其分配独占物理核，彻底绕开 CFS 带宽周期的共享竞争 [[9]](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/) [[10]](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/)。
+1. **延迟敏感型在线服务：以 `requests.cpu`（`cpu.weight`）保下限，审慎移除盲目硬 `limits.cpu`**。在 Kubernetes 中，`requests.cpu` 映射为 cgroups v2 的 `cpu.weight`（相对权重，只在宿主机 CPU 真实发生竞争时按比例切分算力，整机空闲时允许容器自由借用闲置核），而 `limits.cpu` 映射为 `cpu.max`（绝对硬天花板，即便宿主机有 40 个核空闲也强行截断）[[1]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[11]](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)。对于 `checkout-api` 这类微突发明显、P99 SLO 严格的在线 API 服务，行业最佳实践是在同质在线节点池中只设置合理的 `requests.cpu` 并移除 `limits.cpu`（Pod 归属 `Burstable` QoS 等级 [[16]](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/)），由节点调度器严格控制整机 `requests` 总和不超卖（例如不超过物理核数的 80%）。这样在突发期容器可以顺滑借用同机闲置核心吸收 14 ms 峰值，而在整机繁忙期 `cpu.weight` 依然能保住其最低 2 核的份额，不会饿死邻居。
+2. **多租户或混部强隔离场景：启用 `cpu.max.burst` 或 `Guaranteed` 静核绑定**。如果节点同时混部了批处理计算、离线训练或不可信多租户负载，必须保留 `limits.cpu` 防止单个异常死循环进程打满整机。此时有两条技术路径可选：其一是在 Linux 5.14+ 内核上配置 `cpu.max.burst`（建议起步设为 `quota` 的 50%–100%，例如 `cpu.max = 200000 100000` 配合 `cpu.max.burst = 200000`，容许单次微突发瞬时借用前序闲置周期的结余配额）[[10]](https://docs.kernel.org/scheduler/sched-bwc.html) [[15]](https://lwn.net/Articles/844976/)；其二是对极端超低延迟核心链路（例如高频撮合或核心网关），采用 Kubernetes `Guaranteed` QoS（`requests == limits` 且为整数核）叠加 kubelet CPU Manager `static` 策略，为其分配独占物理核，彻底绕开 CFS 带宽周期的共享竞争 [[16]](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/) [[13]](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/)。
 3. **应用运行时线程池与可见核数对齐**。对于仍然保留 CPU 配额上限的容器，严禁在 2 核配额里盲目配置 32 或 64 个 CPU 密集型工作线程。应当在 JVM 启动参数中显式校验 `-XX:+UseContainerSupport` 与 `-XX:ActiveProcessorCount`，把 CPU 密集型计算池（如加密、序列化、规则引擎）线程数收敛至配额核数的 1–2 倍，将网络 I/O 等待线程与纯计算线程拆池隔离，从源头降低 100 ms 周期内的瞬时多核并发抽干速率。Go 与 Rust 服务同样需要核对 `GOMAXPROCS`（建议使用 `automaxprocs` 自动对齐 cgroup 配额）或 Tokio 工作线程数，避免默认读取宿主机 64 核逻辑数导致大规模空转抢核。
 4. **告警体系升级：让节流率与 PSI 跑在 P99 之前**。传统监控只盯宿主机 CPU 与容器均值，等于把报警器装在了失火之后。应当在 Prometheus / cAdvisor 采集链路中立刻补齐两条前置告警规则：
 
@@ -398,37 +398,37 @@ rate(container_pressure_cpu_waiting_seconds_total{container!=""}[1m]) > 0.05
 
 ## 参考文献
 
-[1] Linux Kernel Documentation. Control Group v2 (CPU Controller, `cpu.max`, `cpu.max.burst`, `cpu.stat`, `cpu.weight`). (https://docs.kernel.org/admin-guide/cgroup-v2.html)
+[1] Linux Kernel Documentation. Control Group v2 (CPU Controller, `cpu.max`, `cpu.max.burst`, `cpu.stat`, `cpu.weight`). [https://docs.kernel.org/admin-guide/cgroup-v2.html](https://docs.kernel.org/admin-guide/cgroup-v2.html)
 
-[2] Linux Kernel Documentation. PSI - Pressure Stall Information (`some` / `full` metrics and EWMA windows). (https://docs.kernel.org/accounting/psi.html)
+[2] Linux Kernel Documentation. PSI - Pressure Stall Information (`some` / `full` metrics and EWMA windows). [https://docs.kernel.org/accounting/psi.html](https://docs.kernel.org/accounting/psi.html)
 
-[3] Linux Kernel Documentation. CFS Bandwidth Control (Quota, Period, Local Slice, and Burst Accounting). (https://docs.kernel.org/scheduler/sched-bwc.html)
+[3] Linux Kernel Documentation. The `/proc` Filesystem (`/proc/loadavg` and `/proc/stat`). [https://docs.kernel.org/filesystems/proc.html](https://docs.kernel.org/filesystems/proc.html)
 
-[4] Linux Kernel Documentation. CFS Scheduler Design Overview. (https://docs.kernel.org/scheduler/sched-design-CFS.html)
+[4] Brendan Gregg. Linux Performance Analysis Tools and Methodologies. [https://www.brendangregg.com/linuxperf.html](https://www.brendangregg.com/linuxperf.html)
 
-[5] Linux Kernel Documentation. Scheduler Statistics (`/proc/<pid>/schedstat` and `run_delay` semantics). (https://docs.kernel.org/scheduler/sched-stats.html)
+[5] Oracle JDK 21 Documentation. The `jstat` Command (`-gcutil` columns and GC timing counters). [https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html)
 
-[6] Linux Kernel Documentation. The `/proc` Filesystem (`/proc/loadavg` and `/proc/stat`). (https://docs.kernel.org/filesystems/proc.html)
+[6] Linux man-pages Project. `cgroups(7)` — Linux control groups manual page. [https://man7.org/linux/man-pages/man7/cgroups.7.html](https://man7.org/linux/man-pages/man7/cgroups.7.html)
 
-[7] Linux man-pages Project. `cgroups(7)` — Linux control groups manual page. (https://man7.org/linux/man-pages/man7/cgroups.7.html)
+[7] Brendan Gregg. Linux Load Averages: Solving the Mystery. [https://www.brendangregg.com/blog/2017-08-08/linux-load-averages.html](https://www.brendangregg.com/blog/2017-08-08/linux-load-averages.html)
 
-[8] Kubernetes Documentation. Resource Management for Pods and Containers (CPU Requests and Limits). (https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
+[8] Linux Kernel Documentation. Scheduler Statistics (`/proc/<pid>/schedstat` and `run_delay` semantics). [https://docs.kernel.org/scheduler/sched-stats.html](https://docs.kernel.org/scheduler/sched-stats.html)
 
-[9] Kubernetes Documentation. Pod Quality of Service Classes (`Guaranteed`, `Burstable`, `BestEffort`). (https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/)
+[9] IO Visor Project (BCC). `runqlat` — Summarize CPU Run Queue Latency as a Histogram. [https://github.com/iovisor/bcc/blob/master/tools/runqlat_example.txt](https://github.com/iovisor/bcc/blob/master/tools/runqlat_example.txt)
 
-[10] Kubernetes Documentation. Control CPU Management Policies on the Node (`static` vs `none`). (https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/)
+[10] Linux Kernel Documentation. CFS Bandwidth Control (Quota, Period, Local Slice, and Burst Accounting). [https://docs.kernel.org/scheduler/sched-bwc.html](https://docs.kernel.org/scheduler/sched-bwc.html)
 
-[11] Kubernetes Upstream Issue #67577. Unnecessary throttling with CFS quota on multi-core hosts. (https://github.com/kubernetes/kubernetes/issues/67577)
+[11] Kubernetes Documentation. Resource Management for Pods and Containers (CPU Requests and Limits). [https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
 
-[12] Jonathan Corbet, LWN.net. The burstable CFS bandwidth controller (Linux 5.14 `cpu.max.burst`). (https://lwn.net/Articles/844976/)
+[12] Linux Kernel Documentation. CFS Scheduler Design Overview. [https://docs.kernel.org/scheduler/sched-design-CFS.html](https://docs.kernel.org/scheduler/sched-design-CFS.html)
 
-[13] Brendan Gregg. Linux Performance Analysis Tools and Methodologies. (https://www.brendangregg.com/linuxperf.html)
+[13] Kubernetes Documentation. Control CPU Management Policies on the Node (`static` vs `none`). [https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/)
 
-[14] Brendan Gregg. Linux Load Averages: Solving the Mystery. (https://www.brendangregg.com/blog/2017-08-08/linux-load-averages.html)
+[14] Kubernetes Upstream Issue #67577. Unnecessary throttling with CFS quota on multi-core hosts. [https://github.com/kubernetes/kubernetes/issues/67577](https://github.com/kubernetes/kubernetes/issues/67577)
 
-[15] Oracle JDK 21 Documentation. The `jstat` Command (`-gcutil` columns and GC timing counters). (https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html)
+[15] Jonathan Corbet, LWN.net. The burstable CFS bandwidth controller (Linux 5.14 `cpu.max.burst`). [https://lwn.net/Articles/844976/](https://lwn.net/Articles/844976/)
 
-[16] IO Visor Project (BCC). `runqlat` — Summarize CPU Run Queue Latency as a Histogram. (https://github.com/iovisor/bcc/blob/master/tools/runqlat_example.txt)
+[16] Kubernetes Documentation. Pod Quality of Service Classes (`Guaranteed`, `Burstable`, `BestEffort`). [https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/)
 
 ---
 

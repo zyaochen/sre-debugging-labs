@@ -22,7 +22,7 @@ python3 tools/forensics.py slab_dentry_oom --seed 42
 
 ### 三组原始终端取证快照
 
-第一组快照采自 `/proc/meminfo`，直接切分节点物理内存总量、可用余量以及内核 Slab 分配器的可回收与不可回收构成 [[9]](https://man7.org/linux/man-pages/man5/proc_meminfo.5.html)：
+第一组快照采自 `/proc/meminfo`，直接切分节点物理内存总量、可用余量以及内核 Slab 分配器的可回收与不可回收构成 [[1]](https://man7.org/linux/man-pages/man5/proc_meminfo.5.html)：
 
 ```text
 $ grep -E 'MemTotal|MemAvailable|Slab|SReclaimable|SUnreclaim' /proc/meminfo
@@ -35,7 +35,7 @@ SUnreclaim:     13662945 kB
 
 短短五行读数已经推翻了「节点还有 90 GiB 空闲内存」的错觉。`MemTotal` 为 134217728 kB（精确等于 128.00 GiB），但内核综合空闲页、可回收文件缓存与真正可释放的 Slab 算出的 `MemAvailable` 仅剩 1184200 kB（1.13 GiB，不足整机 0.9%），节点实质上已贴在 OOM 悬崖边沿。真正吞噬物理内存的是高达 83718307 kB（79.84 GiB）的 `Slab`：由于 Linux `fs/dcache.c` 在创建 `dentry` 对象池时固定带有 `SLAB_RECLAIM_ACCOUNT` 标记，高达 66.81 GiB 的 `dentry` 缓存全额记在 `SReclaimable`（70055362 kB）名下，其余伴生对象（`kmalloc-512`、`kernfs_node_cache` 等）记在 `SUnreclaim`（13662945 kB，13.03 GiB）。但最刺眼的信号正是 `SReclaimable` 高达 66.81 GiB 而 `MemAvailable` 却跌到 1.13 GiB——证明这片「名义可回收」缓存已被活跃引用与 cgroups v1 僵尸 memcg 彻底钉死，内存压力下根本无法缩容。
 
-第二组快照采自 `slabtop -o -s c`，按缓存总占用倒序列出内核中体积最大的前三个 SLUB 对象池 [[4]](https://docs.kernel.org/admin-guide/mm/slab.html) [[10]](https://man7.org/linux/man-pages/man5/slabinfo.5.html)：
+第二组快照采自 `slabtop -o -s c`，按缓存总占用倒序列出内核中体积最大的前三个 SLUB 对象池 [[2]](https://docs.kernel.org/admin-guide/mm/slab.html) [[3]](https://man7.org/linux/man-pages/man5/slabinfo.5.html)：
 
 ```text
 $ slabtop -o -s c | head -n 6
@@ -45,9 +45,9 @@ $ slabtop -o -s c | head -n 6
  3210000  3209800  99% 0.25K   200625 16    802M kernfs_node_cache
 ```
 
-这张排序表把矛头精准指向三个相互关联的对象池。排在绝对首位的 `dentry`（VFS 目录项缓存）包含 362410000 个已分配对象，其中 362408120 个处于活跃状态（`USE` 高达 99%），单个对象大小 `0.19K`（x86_64 上标准 `struct dentry` 为 192 B），每张 4 KiB 页装 21 个对象，总共占据 17257619 张 Slab 页，缓存总体积 68413M（66.81 GiB）。切勿忽略紧随其后的第二、第三行：`kmalloc-512` 飙升至 4812000 个对象（2406M，约 2.35 GiB），`kernfs_node_cache` 达到 3210000 个对象（802M，约 0.78 GiB）。在 Linux 内核中，超过 32 字节内联长度（`DNAME_INLINE_LEN`）的文件名会分配外部名称缓冲区落入 `kmalloc-*` 通用池，而 cgroup 与 sysfs 节点元数据则由 `kernfs_node_cache` 承载；三者同时呈现 99% 的极高活跃度，正是「海量长路径负目录项 + cgroups v1 大量短命容器与僵尸内存控制组」并存的典型组合指纹 [[1]](https://docs.kernel.org/filesystems/vfs.html) [[7]](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html)。
+这张排序表把矛头精准指向三个相互关联的对象池。排在绝对首位的 `dentry`（VFS 目录项缓存）包含 362410000 个已分配对象，其中 362408120 个处于活跃状态（`USE` 高达 99%），单个对象大小 `0.19K`（x86_64 上标准 `struct dentry` 为 192 B），每张 4 KiB 页装 21 个对象，总共占据 17257619 张 Slab 页，缓存总体积 68413M（66.81 GiB）。切勿忽略紧随其后的第二、第三行：`kmalloc-512` 飙升至 4812000 个对象（2406M，约 2.35 GiB），`kernfs_node_cache` 达到 3210000 个对象（802M，约 0.78 GiB）。在 Linux 内核中，超过 32 字节内联长度（`DNAME_INLINE_LEN`）的文件名会分配外部名称缓冲区落入 `kmalloc-*` 通用池，而 cgroup 与 sysfs 节点元数据则由 `kernfs_node_cache` 承载；三者同时呈现 99% 的极高活跃度，正是「海量长路径负目录项 + cgroups v1 大量短命容器与僵尸内存控制组」并存的典型组合指纹 [[4]](https://docs.kernel.org/filesystems/vfs.html) [[5]](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html)。
 
-第三组快照采自内核环缓冲区 `dmesg`，完整记录了 OOM Killer 扣动扳机那一毫秒的 NUMA 内存域水位与受害进程画像 [[11]](https://man7.org/linux/man-pages/man5/proc_pid_oom_score.5.html)：
+第三组快照采自内核环缓冲区 `dmesg`，完整记录了 OOM Killer 扣动扳机那一毫秒的 NUMA 内存域水位与受害进程画像 [[6]](https://man7.org/linux/man-pages/man5/proc_pid_oom_score.5.html)：
 
 ```text
 $ dmesg | grep -E 'Out of memory|Killed process|slab_reclaimable' | tail -n 3
@@ -56,7 +56,7 @@ Out of memory: Killed process 29411 (java) total-vm:24120000kB, anon-rss:1421000
 # curl/NSS HTTPS client opened unique nonexistent /etc/pki/nssdb/* paths per request
 ```
 
-仔细核对第一行 `Node 0` 的三个数字：活跃匿名页 `active_anon` 为 18420100 kB（约 17.57 GiB），`slab_reclaimable` 在 OOM 扣动扳机的那一毫秒依然死死停在 70055362 kB（66.81 GiB），丝毫没有因为直接回收压力而缩容；`slab_unreclaimable` 亦占据 13662945 kB（13.03 GiB）。紧接着第二行显示内核最终处决了 `pid=29411 (java)`，其虚拟地址空间 `total-vm` 为 24120000 kB（23.00 GiB），实际物理匿名内存 `anon-rss` 仅为 14210000 kB（13.55 GiB，不到整机内存的 10.6%）。第三行注释给出了后续 `bpftrace` 与进程追踪揭示的源头线索：节点上的某个旧版 `libcurl`/NSS HTTPS 客户端在每次请求时都会探测大量唯一且不存在的 `/etc/pki/nssdb/*` 路径，连续 14 天不断往 VFS 目录项缓存灌入负 `dentry` [[12]](https://bugzilla.redhat.com/show_bug.cgi?id=1044666) [[13]](https://bugzilla.redhat.com/show_bug.cgi?id=1571183)。
+仔细核对第一行 `Node 0` 的三个数字：活跃匿名页 `active_anon` 为 18420100 kB（约 17.57 GiB），`slab_reclaimable` 在 OOM 扣动扳机的那一毫秒依然死死停在 70055362 kB（66.81 GiB），丝毫没有因为直接回收压力而缩容；`slab_unreclaimable` 亦占据 13662945 kB（13.03 GiB）。紧接着第二行显示内核最终处决了 `pid=29411 (java)`，其虚拟地址空间 `total-vm` 为 24120000 kB（23.00 GiB），实际物理匿名内存 `anon-rss` 仅为 14210000 kB（13.55 GiB，不到整机内存的 10.6%）。第三行注释给出了后续 `bpftrace` 与进程追踪揭示的源头线索：节点上的某个旧版 `libcurl`/NSS HTTPS 客户端在每次请求时都会探测大量唯一且不存在的 `/etc/pki/nssdb/*` 路径，连续 14 天不断往 VFS 目录项缓存灌入负 `dentry` [[7]](https://bugzilla.redhat.com/show_bug.cgi?id=1044666) [[8]](https://bugzilla.redhat.com/show_bug.cgi?id=1571183)。
 
 ![为什么 top 和 ps 合计仅 36.2GiB 却掩盖了 79.8GiB 内核内存黑洞](assets/03-slab-oom-dentry-leak/fig-01.svg)
 
@@ -65,8 +65,8 @@ Out of memory: Killed process 29411 (java) total-vm:24120000kB, anon-rss:1421000
 在凌晨 4 点的高压值班现场，为什么很多有经验的工程师依然会在前 20 分钟走错方向？因为这起故障同时摆出了三条表面合情合理、实则南辕北辙的干扰假线索（Red Herrings）。
 
 - **干扰假线索一（RH-1）：被杀的 Java 业务进程（`pid=29411`）存在堆泄漏或堆外 DirectBuffer 泄漏**。这是绝大多数团队看到 `Out of memory: Killed process 29411 (java) total-vm:24120000kB, anon-rss:14210000kB` 后的第一反应。更添乱的是 `total-vm` 高达 23.00 GiB，如果该 Java 服务配的 `-Xmx` 是 12 GiB，值班人员很容易一眼认定「RSS 13.55 GiB、虚拟内存 23 GiB，肯定是 Netty 堆外内存或 JNI 泄漏把机器打爆了」，随即花费半小时去拉堆转储（Heap Dump）、开 NMT（Native Memory Tracking）甚至仓促调小 `-Xmx`。实际上，14 天监控曲线显示全机进程 RSS 合计一直在 35.8 至 36.6 GiB 之间做微小周期波动，被杀的 Java 进程本身毫无增长趋势；它之所以首当其冲被 OOM Killer 选中，纯粹是因为 Linux 内核无法杀死内核线程或直接释放 `SUnreclaim`，只能在用户态进程里挑 `oom_score` 最高的大个子开刀。
-- **干扰假线索二（RH-2）：目录项缓存计入 `SReclaimable`，内核在内存紧张时一定会自动回收，绝不会引发 OOM**。不少工程师看到 `/proc/meminfo` 里 `SReclaimable` 高达 66.81 GiB，便天然以为「标了 Reclaimable 就是随时可腾出来的闲置缓存」，触发 OOM 必然另有其人。这个直觉混淆了「静态统计分类」与「动态物理可回收性」：在 Linux 内核中，`dentry` 对象池带有 `SLAB_RECLAIM_ACCOUNT` 标记，因此无论它是否被钉死，这 66.81 GiB 永远记在 `SReclaimable` 里；然而 SLUB 每张 4 KiB 物理页装 21 个 192 B 的 `dentry`，只要同页内残留 1 个活跃目录引用，或在 cgroups v1 `kmem` 模式下被僵尸内存控制组碎片锁住，整张页就无法归还伙伴系统 [[3]](https://docs.kernel.org/mm/slab.html) [[15]](https://lwn.net/Articles/824216/)，叠加 13.03 GiB 不可回收的 `SUnreclaim` 伴生池，`MemAvailable` 依然会被压穿至 1.13 GiB 并触发全局 OOM。
-- **干扰假线索三（RH-3）：`top` 与 `ps` 汇总进程 RSS 仅 36.2 GiB，诱发「还有 91.8 GiB 空闲」的监控盲区偏见**。常规面板习惯以容器 RSS 之和判断节点水位，看到 `sum(RSS) = 36.2 GiB / 128 GiB` 时极易误判为 Pod `limits.memory` 配错或单容器 cgroup OOM。区分全局 OOM 与 cgroup OOM 的依据就在 `dmesg`：全局 OOM 打印 `Node 0 active_anon:... slab_reclaimable:... slab_unreclaimable:...` 且不含 `Memory cgroup out of memory` 前缀；`top`/`ps` 漏掉 79.84 GiB 是因为内核 Slab 分配不挂在用户态进程页表上 [[9]](https://man7.org/linux/man-pages/man5/proc_meminfo.5.html)。
+- **干扰假线索二（RH-2）：目录项缓存计入 `SReclaimable`，内核在内存紧张时一定会自动回收，绝不会引发 OOM**。不少工程师看到 `/proc/meminfo` 里 `SReclaimable` 高达 66.81 GiB，便天然以为「标了 Reclaimable 就是随时可腾出来的闲置缓存」，触发 OOM 必然另有其人。这个直觉混淆了「静态统计分类」与「动态物理可回收性」：在 Linux 内核中，`dentry` 对象池带有 `SLAB_RECLAIM_ACCOUNT` 标记，因此无论它是否被钉死，这 66.81 GiB 永远记在 `SReclaimable` 里；然而 SLUB 每张 4 KiB 物理页装 21 个 192 B 的 `dentry`，只要同页内残留 1 个活跃目录引用，或在 cgroups v1 `kmem` 模式下被僵尸内存控制组碎片锁住，整张页就无法归还伙伴系统 [[9]](https://docs.kernel.org/mm/slab.html) [[10]](https://lwn.net/Articles/824216/)，叠加 13.03 GiB 不可回收的 `SUnreclaim` 伴生池，`MemAvailable` 依然会被压穿至 1.13 GiB 并触发全局 OOM。
+- **干扰假线索三（RH-3）：`top` 与 `ps` 汇总进程 RSS 仅 36.2 GiB，诱发「还有 91.8 GiB 空闲」的监控盲区偏见**。常规面板习惯以容器 RSS 之和判断节点水位，看到 `sum(RSS) = 36.2 GiB / 128 GiB` 时极易误判为 Pod `limits.memory` 配错或单容器 cgroup OOM。区分全局 OOM 与 cgroup OOM 的依据就在 `dmesg`：全局 OOM 打印 `Node 0 active_anon:... slab_reclaimable:... slab_unreclaimable:...` 且不含 `Memory cgroup out of memory` 前缀；`top`/`ps` 漏掉 79.84 GiB 是因为内核 Slab 分配不挂在用户态进程页表上 [[1]](https://man7.org/linux/man-pages/man5/proc_meminfo.5.html)。
 
 ## 1 分钟止血与现场保全
 
@@ -74,7 +74,7 @@ Out of memory: Killed process 29411 (java) total-vm:24120000kB, anon-rss:1421000
 
 盲目重启会瞬间抹除驻留在易失内存中的 `/proc/slabinfo`、`/proc/vmstat`、cgroup 僵尸计数以及正在高频调用 `access()` 的真凶进程；由于泄漏斜率是每天 5.38 GiB，重启后机器会立刻看似康复，14 天后同一批边缘节点将在凌晨按相同节奏再次集体 OOM。
 
-而在承载在线流量时盲目执行 `echo 2 > /proc/sys/vm/drop_caches` 同样有双重风险 [[5]](https://docs.kernel.org/admin-guide/sysctl/vm.html)：其一，它会冲掉尚未被钉死的松散 `dentry`/`inode`，破坏 OOM 现场的真实对象构成；其二，面对 3.62 亿条 `dentry` 的巨型目录项表，同步全局 `prune_dcache_sb` 遍历会长时间持有目录项与 LRU 自旋锁，极易在生产节点上引发数秒 VFS 卡死甚至内核 `soft lockup` [[14]](https://lwn.net/Articles/890025/)，且对已被活跃目录引用与僵尸 memcg 钉死的 66.81 GiB `SReclaimable` 主体及 13.03 GiB `SUnreclaim` 束手无策。
+而在承载在线流量时盲目执行 `echo 2 > /proc/sys/vm/drop_caches` 同样有双重风险 [[11]](https://docs.kernel.org/admin-guide/sysctl/vm.html)：其一，它会冲掉尚未被钉死的松散 `dentry`/`inode`，破坏 OOM 现场的真实对象构成；其二，面对 3.62 亿条 `dentry` 的巨型目录项表，同步全局 `prune_dcache_sb` 遍历会长时间持有目录项与 LRU 自旋锁，极易在生产节点上引发数秒 VFS 卡死甚至内核 `soft lockup` [[12]](https://lwn.net/Articles/890025/)，且对已被活跃目录引用与僵尸 memcg 钉死的 66.81 GiB `SReclaimable` 主体及 13.03 GiB `SUnreclaim` 束手无策。
 
 ### 30 秒无损现场保全脚本
 
@@ -115,14 +115,14 @@ if command -v bpftrace >/dev/null 2>&1; then
 fi
 ```
 
-这段脚本里有两处极易救命的工程细节。第一，第 3 步同时兼容 cgroups v2 与 cgroups v1，专门提取了 `/proc/cgroups` 里 `memory` 子系统的 `num_cgroups` 数值；在 cgroups v1 节点上，如果机器只跑着 40 个活跃容器，但 `/proc/cgroups` 显示 `memory` 控制器挂着 3000 多个 cgroup，几乎一秒就能坐实存在海量已销毁却被 Slab 钉死的僵尸 `mem_cgroup` [[7]](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html)。第二，第 4 步趁泄漏源进程还活着，用 5 秒 `kprobe:d_alloc` 统计每个 `(comm, pid)` 分配目录项的频次；这一步必须在止血重启动作之前完成，因为一旦重启或摘掉探针进程，就再难用零猜测的方式把 `dentry` 暴涨归因到具体的二进制与调用路径。
+这段脚本里有两处极易救命的工程细节。第一，第 3 步同时兼容 cgroups v2 与 cgroups v1，专门提取了 `/proc/cgroups` 里 `memory` 子系统的 `num_cgroups` 数值；在 cgroups v1 节点上，如果机器只跑着 40 个活跃容器，但 `/proc/cgroups` 显示 `memory` 控制器挂着 3000 多个 cgroup，几乎一秒就能坐实存在海量已销毁却被 Slab 钉死的僵尸 `mem_cgroup` [[5]](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html)。第二，第 4 步趁泄漏源进程还活着，用 5 秒 `kprobe:d_alloc` 统计每个 `(comm, pid)` 分配目录项的频次；这一步必须在止血重启动作之前完成，因为一旦重启或摘掉探针进程，就再难用零猜测的方式把 `dentry` 暴涨归因到具体的二进制与调用路径。
 
 ### 1 分钟业务止血动作与操作边界
 
 30 秒现场保全完成后，立即进入业务止血阶段。面对已经深陷 `Slab = 79.84 GiB`（其中 66.81 GiB `SReclaimable` 被深度钉死、13.03 GiB 为 `SUnreclaim`）、`MemAvailable = 1.13 GiB` 的濒危节点，止血原则是「先保业务不丢请求，再隔离失血节点，最后决定是否尝试在线降压」：
 
 1. **第一时间对 `node-edge-19` 执行摘流与不可调度标记**。在 Kubernetes 集群中执行 `kubectl cordon node-edge-19`，同时在边缘负载均衡或服务注册中心将该节点权重平滑降为 0，随后分批将核心 Java 工作负载优雅驱逐迁移到健康节点（`kubectl drain node-edge-19 --ignore-daemonsets --delete-emptydir-data --grace-period=60`）。这一步通常在 30 至 60 秒内彻底终止对线上流量的 5xx 冲击，且保留了节点内存现场供后续做精细 `bpftrace` 路径采样。
-2. **仅在摘流后且明确收益边界的前提下，决定是否临时执行 `drop_caches`**。如果因集群容量吃紧暂时无法立即下线节点，必须在摘除对外业务流量后，先核对 `/proc/meminfo` 中 `SReclaimable`（本次为 66.81 GiB）与 `MemAvailable`（1.13 GiB）的巨大落差。此时向 `/proc/sys/vm/drop_caches` 写入 `2`（仅尝试回收未被钉死的 `dentry` 和 `inode` Slab，不冲击业务所需的文件页缓存；写入 `1` 是清 Page Cache，写入 `3` 则是两者都清 [[5]](https://docs.kernel.org/admin-guide/sysctl/vm.html)），仅能清出少数尚未被引用锁死的松散对象，或许能暂时腾出几 GiB 喘息空间，争取数小时的根因修复与平滑换机窗口。必须牢记两点边界：第一，写入 `2` 前先执行 `sync`，并做好数秒 VFS 锁卡顿的心理准备；第二，它动不了被活跃目录引用或僵尸 memcg 钉死的 `dentry` 孤岛以及 13.03 GiB `SUnreclaim`，因此绝不能当成根治手段。
+2. **仅在摘流后且明确收益边界的前提下，决定是否临时执行 `drop_caches`**。如果因集群容量吃紧暂时无法立即下线节点，必须在摘除对外业务流量后，先核对 `/proc/meminfo` 中 `SReclaimable`（本次为 66.81 GiB）与 `MemAvailable`（1.13 GiB）的巨大落差。此时向 `/proc/sys/vm/drop_caches` 写入 `2`（仅尝试回收未被钉死的 `dentry` 和 `inode` Slab，不冲击业务所需的文件页缓存；写入 `1` 是清 Page Cache，写入 `3` 则是两者都清 [[11]](https://docs.kernel.org/admin-guide/sysctl/vm.html)），仅能清出少数尚未被引用锁死的松散对象，或许能暂时腾出几 GiB 喘息空间，争取数小时的根因修复与平滑换机窗口。必须牢记两点边界：第一，写入 `2` 前先执行 `sync`，并做好数秒 VFS 锁卡顿的心理准备；第二，它动不了被活跃目录引用或僵尸 memcg 钉死的 `dentry` 孤岛以及 13.03 GiB `SUnreclaim`，因此绝不能当成根治手段。
 3. **快速停掉或热修失控的探针进程，防止刚腾出的内存又被吃光**。一旦第 4 步的 `bpftrace` 结果指向某个边缘监控探针或健康检查脚本（例如 `edge-probe` 或定时拉起的 `curl` 进程），立即在隔离节点上为其配置 `NSS_SDB_USE_CACHE=yes` 重启或暂时停用该探针。观察 2 分钟 `/proc/slabinfo` 中 `dentry` 对象数是否停止攀升；若节点处于 cgroups v1 且被钉死的 `Slab`（`SReclaimable` 66.81 GiB + `SUnreclaim` 13.03 GiB）在 `drop_caches` 后依然纹丝不动，则安排在排空完成后有序重启该节点（或在滚动升级窗口直接替换为 cgroups v2 基线镜像节点），彻底释放内核内存孤岛。
 
 ## 假线索证伪与假设树排除
@@ -152,7 +152,7 @@ jcmd "$PID" VM.native_memory summary 2>/dev/null | head -n 25
 
 ### 第 5 至 7 分钟：排除 `tmpfs`、`Shmem`、Page Cache 与页表等其他非进程内存
 
-确认 91.8 GiB 缺口不在用户态匿名页之后，第二道关卡要迅速排掉所有容易躲在 `ps` 视野之外的「非 RSS 内存大户」，包括被写满的 `/dev/shm` 或 Kubernetes `emptyDir`（`medium: Memory`）`tmpfs` 卷、未释放的 POSIX 共享内存（`Shmem`）、大页预留（`HugePages`）、海量短命进程的页表（`PageTables`）与内核栈（`KernelStack`），以及 `vmalloc` / 网卡驱动页池。执行一条聚合命令即可把 128.0 GiB 物理内存画成完整拼图 [[9]](https://man7.org/linux/man-pages/man5/proc_meminfo.5.html)：
+确认 91.8 GiB 缺口不在用户态匿名页之后，第二道关卡要迅速排掉所有容易躲在 `ps` 视野之外的「非 RSS 内存大户」，包括被写满的 `/dev/shm` 或 Kubernetes `emptyDir`（`medium: Memory`）`tmpfs` 卷、未释放的 POSIX 共享内存（`Shmem`）、大页预留（`HugePages`）、海量短命进程的页表（`PageTables`）与内核栈（`KernelStack`），以及 `vmalloc` / 网卡驱动页池。执行一条聚合命令即可把 128.0 GiB 物理内存画成完整拼图 [[1]](https://man7.org/linux/man-pages/man5/proc_meminfo.5.html)：
 
 ```bash
 grep -E 'MemTotal|MemFree|MemAvailable|Buffers|Cached|Shmem|Slab|SReclaimable|SUnreclaim|KernelStack|PageTables|VmallocUsed|HugePages_Total|AnonPages' /proc/meminfo
@@ -163,7 +163,7 @@ df -h -t tmpfs
 
 ### 第 8 至 10 分钟：证伪假线索二（`SReclaimable` 自动回收神话）
 
-拿到 `Slab = 79.84 GiB` 后，第三道关卡专门裁决 RH-2：既然内核在内存不足时会调用 `kswapd` 和直接回收（Direct Reclaim）去扫描 Slab shrinker，为什么没有把这近 80 GiB 的缓存回收回来？直接核对 `/proc/meminfo` 的 Slab 拆分、`dmesg` 的 `Node 0` 水位以及 `/proc/vmstat` 的回收统计 [[8]](https://docs.kernel.org/mm/page_reclaim.html)：
+拿到 `Slab = 79.84 GiB` 后，第三道关卡专门裁决 RH-2：既然内核在内存不足时会调用 `kswapd` 和直接回收（Direct Reclaim）去扫描 Slab shrinker，为什么没有把这近 80 GiB 的缓存回收回来？直接核对 `/proc/meminfo` 的 Slab 拆分、`dmesg` 的 `Node 0` 水位以及 `/proc/vmstat` 的回收统计 [[13]](https://docs.kernel.org/mm/page_reclaim.html)：
 
 ```bash
 awk '/^(Slab|SReclaimable|SUnreclaim):/{printf "%-15s %10d kB  (%.2f GiB)\n", $1, $2, $2/1048576}' /proc/meminfo
@@ -201,7 +201,7 @@ bpftrace -e '
 '
 ```
 
-10 秒后终端刷出的样本直接终结了悬念：某个常驻边缘状态上报与健康检查守护进程（自身 RSS 仅约 28 MiB，在 `ps --sort=-rss` 里排在第 25 名之后，平时根本没人看它）每分钟发出大量 HTTPS 请求，每秒稳定产生约 300 次返回 `-2`（`ENOENT`）的 `access()` 系统调用，目标路径清一色指向类似 `/etc/pki/nssdb/sql:...` 或 `/etc/pki/nssdb/` 下拼接随机或递增后缀的不存在文件。紧接着用两条零开销命令验证其动态库链接与环境变量 [[12]](https://bugzilla.redhat.com/show_bug.cgi?id=1044666) [[13]](https://bugzilla.redhat.com/show_bug.cgi?id=1571183)：
+10 秒后终端刷出的样本直接终结了悬念：某个常驻边缘状态上报与健康检查守护进程（自身 RSS 仅约 28 MiB，在 `ps --sort=-rss` 里排在第 25 名之后，平时根本没人看它）每分钟发出大量 HTTPS 请求，每秒稳定产生约 300 次返回 `-2`（`ENOENT`）的 `access()` 系统调用，目标路径清一色指向类似 `/etc/pki/nssdb/sql:...` 或 `/etc/pki/nssdb/` 下拼接随机或递增后缀的不存在文件。紧接着用两条零开销命令验证其动态库链接与环境变量 [[7]](https://bugzilla.redhat.com/show_bug.cgi?id=1044666) [[8]](https://bugzilla.redhat.com/show_bug.cgi?id=1571183)：
 
 ```bash
 # 确认目标二进制或 curl 链接的是老旧 libnss3 而非 OpenSSL
@@ -222,11 +222,11 @@ tr '\0' '\n' < /proc/<probe_pid>/environ | grep -i NSS_SDB_USE_CACHE || echo "UN
 
 #### 1. VFS 负 `dentry` 的设计初衷与「唯一随机路径」反模式
 
-Linux 虚拟文件系统（VFS）维护全局哈希表 `dentry_hashtable`，用 `struct dentry` 缓存「目录 + 文件名」到 `struct inode` 的映射，避免每次 `open()`、`stat()` 或 `access()` 都扫描磁盘目录块 [[1]](https://docs.kernel.org/filesystems/vfs.html) [[2]](https://docs.kernel.org/filesystems/path-lookup.html)。查询存在的文件生成指向有效 `inode` 的正目录项；查询不存在的路径且底层返回 `-ENOENT` 时，VFS 同样会分配一个 `d_inode == NULL` 的负目录项（negative dentry）写入哈希表。
+Linux 虚拟文件系统（VFS）维护全局哈希表 `dentry_hashtable`，用 `struct dentry` 缓存「目录 + 文件名」到 `struct inode` 的映射，避免每次 `open()`、`stat()` 或 `access()` 都扫描磁盘目录块 [[4]](https://docs.kernel.org/filesystems/vfs.html) [[14]](https://docs.kernel.org/filesystems/path-lookup.html)。查询存在的文件生成指向有效 `inode` 的正目录项；查询不存在的路径且底层返回 `-ENOENT` 时，VFS 同样会分配一个 `d_inode == NULL` 的负目录项（negative dentry）写入哈希表。
 
-负 `dentry` 的初衷很务实：动态链接器搜索共享库或 Shell 搜索 `PATH` 时失败查找远多于成功查找（例如全模块内核编译会产生逾五千万次失败路径查找 [[14]](https://lwn.net/Articles/890025/)），缓存失败结果可在 RCU-walk 路径上纳秒级返回 `ENOENT`。但这项优化依赖一个前提：被查询的不存在路径集合必须有界且可复用。与受磁盘文件总数约束的正目录项不同，不存在的文件名空间无限大；一旦进程持续探测互不相同的路径，负缓存命中率归零，缓存退化为只进不出的内存黑洞。
+负 `dentry` 的初衷很务实：动态链接器搜索共享库或 Shell 搜索 `PATH` 时失败查找远多于成功查找（例如全模块内核编译会产生逾五千万次失败路径查找 [[12]](https://lwn.net/Articles/890025/)），缓存失败结果可在 RCU-walk 路径上纳秒级返回 `ENOENT`。但这项优化依赖一个前提：被查询的不存在路径集合必须有界且可复用。与受磁盘文件总数约束的正目录项不同，不存在的文件名空间无限大；一旦进程持续探测互不相同的路径，负缓存命中率归零，缓存退化为只进不出的内存黑洞。
 
-旧版 Mozilla NSS（常见于 RHEL/CentOS 7 时代默认链接 NSS 的 `libcurl`）恰好踩中这一反模式。当环境变量 `NSS_SDB_USE_CACHE` 未设置时，NSS 初始化 `/etc/pki/nssdb` 证书库会调用 `sdb_measureAccess()` 测试所在目录是本地盘还是慢速 NFS，其做法是在循环中对大量构造出的不存在路径反复发起 `access()` [[12]](https://bugzilla.redhat.com/show_bug.cgi?id=1044666) [[13]](https://bugzilla.redhat.com/show_bug.cgi?id=1571183)。高频新建短命 `curl` 进程或反复初始化 NSS 上下文时，内核便会以每秒数百条的速度堆积唯一负 `dentry`，而调用进程自身 RSS 几乎不涨。
+旧版 Mozilla NSS（常见于 RHEL/CentOS 7 时代默认链接 NSS 的 `libcurl`）恰好踩中这一反模式。当环境变量 `NSS_SDB_USE_CACHE` 未设置时，NSS 初始化 `/etc/pki/nssdb` 证书库会调用 `sdb_measureAccess()` 测试所在目录是本地盘还是慢速 NFS，其做法是在循环中对大量构造出的不存在路径反复发起 `access()` [[7]](https://bugzilla.redhat.com/show_bug.cgi?id=1044666) [[8]](https://bugzilla.redhat.com/show_bug.cgi?id=1571183)。高频新建短命 `curl` 进程或反复初始化 NSS 上下文时，内核便会以每秒数百条的速度堆积唯一负 `dentry`，而调用进程自身 RSS 几乎不涨。
 
 #### 2. 为什么计入 `SReclaimable` 的 66.81 GiB `dentry` 仍会锁死成孤岛并触发 OOM
 
@@ -234,21 +234,21 @@ Linux 虚拟文件系统（VFS）维护全局哈希表 `dentry_hashtable`，用 
 
 ![dentry 负缓存生命周期与 cgroups v1 kmem 内核内存孤岛状态机](assets/03-slab-oom-dentry-leak/fig-04.svg)
 
-第一重约束是 SLUB 分配器的物理页归还条件 [[3]](https://docs.kernel.org/mm/slab.html)。伙伴系统只按整张 4 KiB 物理页分配与回收，SLUB 把每页切为 21 个 192 B `dentry` 槽位。只要同页内还有 1 个处于活跃引用（`d_lockref.count > 0`）或带有 `DCACHE_REFERENCED` 标记的对象，整张 4 KiB 页就无法归还伙伴系统。海量活跃目录引用与短命负缓存交错落在千万张部分活跃页（partial slabs）上，造成严重的页级外部碎片。
+第一重约束是 SLUB 分配器的物理页归还条件 [[9]](https://docs.kernel.org/mm/slab.html)。伙伴系统只按整张 4 KiB 物理页分配与回收，SLUB 把每页切为 21 个 192 B `dentry` 槽位。只要同页内还有 1 个处于活跃引用（`d_lockref.count > 0`）或带有 `DCACHE_REFERENCED` 标记的对象，整张 4 KiB 页就无法归还伙伴系统。海量活跃目录引用与短命负缓存交错落在千万张部分活跃页（partial slabs）上，造成严重的页级外部碎片。
 
-第二重约束是伴生不可回收 Slab 与目录树引用钉住。当文件名超过 `DNAME_INLINE_LEN`（32 字节）时，VFS 会通过 `kmalloc` 分配 `external_name`，直接落入记在 `SUnreclaim` 下的通用池（快照 [2] 中 `kmalloc-512` 飙升至 2406M 即是旁证，与其余不带 `SLAB_RECLAIM_ACCOUNT` 的对象共同构成 13.03 GiB `SUnreclaim`）；同时父目录 `d_children` 长链表与 `fsnotify` 引用会放大剪枝锁开销，令直接回收器在单次扫描预算耗尽前几乎抠不出空闲页 [[14]](https://lwn.net/Articles/890025/)。
+第二重约束是伴生不可回收 Slab 与目录树引用钉住。当文件名超过 `DNAME_INLINE_LEN`（32 字节）时，VFS 会通过 `kmalloc` 分配 `external_name`，直接落入记在 `SUnreclaim` 下的通用池（快照 [2] 中 `kmalloc-512` 飙升至 2406M 即是旁证，与其余不带 `SLAB_RECLAIM_ACCOUNT` 的对象共同构成 13.03 GiB `SUnreclaim`）；同时父目录 `d_children` 长链表与 `fsnotify` 引用会放大剪枝锁开销，令直接回收器在单次扫描预算耗尽前几乎抠不出空闲页 [[12]](https://lwn.net/Articles/890025/)。
 
-第三重放大器来自 cgroups v1 `kmem` 的每组独占 Slab 缓存与僵尸内存控制组（dying memcg）[[7]](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html) [[15]](https://lwn.net/Articles/824216/)。在 Linux 5.9 之前的 cgroups v1 `kmem` 设计中，每个容器 cgroup 都会懒加载复制一套专属 `dentry`、`inode`、`kmalloc-*` SLUB 子池，不同容器无法共享同一张 Slab 页，导致 Slab 利用率常跌至 45%–65%。更致命的是，容器退出销毁后只要其专属子池还残留 1 条未回收的 `dentry` 或 `kmalloc` 对象，对应的 `mem_cgroup`（每个数百 KiB）与 `kernfs_node_cache` 就无法释放，沦为僵尸 memcg；数千个僵尸组叠加其名下的碎片页，最终把 66.81 GiB 名义 `SReclaimable` 与 13.03 GiB `SUnreclaim` 一并焊死在难以回收的内核内存孤岛中。
+第三重放大器来自 cgroups v1 `kmem` 的每组独占 Slab 缓存与僵尸内存控制组（dying memcg）[[5]](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html) [[10]](https://lwn.net/Articles/824216/)。在 Linux 5.9 之前的 cgroups v1 `kmem` 设计中，每个容器 cgroup 都会懒加载复制一套专属 `dentry`、`inode`、`kmalloc-*` SLUB 子池，不同容器无法共享同一张 Slab 页，导致 Slab 利用率常跌至 45%–65%。更致命的是，容器退出销毁后只要其专属子池还残留 1 条未回收的 `dentry` 或 `kmalloc` 对象，对应的 `mem_cgroup`（每个数百 KiB）与 `kernfs_node_cache` 就无法释放，沦为僵尸 memcg；数千个僵尸组叠加其名下的碎片页，最终把 66.81 GiB 名义 `SReclaimable` 与 13.03 GiB `SUnreclaim` 一并焊死在难以回收的内核内存孤岛中。
 
-Linux 5.9 合入新一代 cgroup Slab 内存控制器（现代 cgroups v2 标准实现）才根治了这一缺陷 [[6]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[15]](https://lwn.net/Articles/824216/)。新架构取消了每组复制 Slab 缓存，改为全局共享同一套 SLUB 缓存池，通过页级 `obj_cgroup` 数组在对象级（字节粒度）完成内存计量；容器退出后残留对象自动重挂（reparent）至父级 cgroup 接受统一回收，既将 Slab 利用率提升多达 45%，又从根本上消除了 per-memcg 孤岛。
+Linux 5.9 合入新一代 cgroup Slab 内存控制器（现代 cgroups v2 标准实现）才根治了这一缺陷 [[15]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[10]](https://lwn.net/Articles/824216/)。新架构取消了每组复制 Slab 缓存，改为全局共享同一套 SLUB 缓存池，通过页级 `obj_cgroup` 数组在对象级（字节粒度）完成内存计量；容器退出后残留对象自动重挂（reparent）至父级 cgroup 接受统一回收，既将 Slab 利用率提升多达 45%，又从根本上消除了 per-memcg 孤岛。
 
 #### 3. `vm.vfs_cache_pressure`、NUMA 局部回收与 OOM Killer 受害者挑选
 
-`vm.vfs_cache_pressure`（默认 100）控制回收器在 Page Cache 与 `dentry`/`inode` 之间的倾向 [[5]](https://docs.kernel.org/admin-guide/sysctl/vm.html)。将其调低会给 shrinker 踩刹车、加速负 `dentry` 膨胀；调高到 150–200 可加快清扫尚未被钉死的松散 `SReclaimable`，但依然无法释放已被活跃引用与僵尸 memcg 钉死的 66.81 GiB `dentry` 孤岛以及 13.03 GiB `SUnreclaim`。
+`vm.vfs_cache_pressure`（默认 100）控制回收器在 Page Cache 与 `dentry`/`inode` 之间的倾向 [[11]](https://docs.kernel.org/admin-guide/sysctl/vm.html)。将其调低会给 shrinker 踩刹车、加速负 `dentry` 膨胀；调高到 150–200 可加快清扫尚未被钉死的松散 `SReclaimable`，但依然无法释放已被活跃引用与僵尸 memcg 钉死的 66.81 GiB `dentry` 孤岛以及 13.03 GiB `SUnreclaim`。
 
-在多路 NUMA 服务器上还存在局部水位放大效应。本次 `node-edge-19` 在 `dmesg` 中呈现单 NUMA 节点（`Node 0` 承载全部 128 GiB，其中 `active_anon` 17.57 GiB + `slab_reclaimable` 66.81 GiB + `slab_unreclaimable` 13.03 GiB 合计约 97.4 GiB）；而在双路/四路主机上，由于 Slab 优先在发起调用的本地 CPU 节点分配，若探针进程长期运行于 Socket 0 且错误开启 `vm.zone_reclaim_mode = 1` [[5]](https://docs.kernel.org/admin-guide/sysctl/vm.html)，本地节点会在远端尚有数十 GiB 空闲内存时提前跌穿 `min` 水位引爆 OOM。
+在多路 NUMA 服务器上还存在局部水位放大效应。本次 `node-edge-19` 在 `dmesg` 中呈现单 NUMA 节点（`Node 0` 承载全部 128 GiB，其中 `active_anon` 17.57 GiB + `slab_reclaimable` 66.81 GiB + `slab_unreclaimable` 13.03 GiB 合计约 97.4 GiB）；而在双路/四路主机上，由于 Slab 优先在发起调用的本地 CPU 节点分配，若探针进程长期运行于 Socket 0 且错误开启 `vm.zone_reclaim_mode = 1` [[11]](https://docs.kernel.org/admin-guide/sysctl/vm.html)，本地节点会在远端尚有数十 GiB 空闲内存时提前跌穿 `min` 水位引爆 OOM。
 
-最终，当直接回收耗尽仍凑不出一张物理页时，`out_of_memory()` -> `select_bad_process()` 按用户态占用（`rss + swap + pgtable` 与 `oom_score_adj`）给每个进程打分 [[11]](https://man7.org/linux/man-pages/man5/proc_pid_oom_score.5.html)，完全不把进程触发的内核 `dentry` Slab 算在其头上。因此 RSS 仅几十 MiB 的探针进程得分趋近 0 得以幸存，而 `anon-rss` 13.55 GiB 的无辜 Java 进程每次都被拉出来斩首。
+最终，当直接回收耗尽仍凑不出一张物理页时，`out_of_memory()` -> `select_bad_process()` 按用户态占用（`rss + swap + pgtable` 与 `oom_score_adj`）给每个进程打分 [[6]](https://man7.org/linux/man-pages/man5/proc_pid_oom_score.5.html)，完全不把进程触发的内核 `dentry` Slab 算在其头上。因此 RSS 仅几十 MiB 的探针进程得分趋近 0 得以幸存，而 `anon-rss` 13.55 GiB 的无辜 Java 进程每次都被拉出来斩首。
 
 ### 定量取证闭环：五组公式与现场快照逐项复算
 
@@ -336,7 +336,7 @@ $$
 
 #### 5. OOM Killer 受害者评分（`oom_badness`）定量还原
 
-在默认 `oom_score_adj = 0` 且关闭 Swap 的生产节点上，Linux 内核为进程 $`i`$ 计算的基础 OOM 坏度分近似满足 [[11]](https://man7.org/linux/man-pages/man5/proc_pid_oom_score.5.html)：
+在默认 `oom_score_adj = 0` 且关闭 Swap 的生产节点上，Linux 内核为进程 $`i`$ 计算的基础 OOM 坏度分近似满足 [[6]](https://man7.org/linux/man-pages/man5/proc_pid_oom_score.5.html)：
 
 $$
 \text{oom\_score}(i) \approx \frac{\text{RSS}_i + \text{pgtable}_i}{M_{\text{total}}} \times 1000 + \text{oom\_score\_adj}_i
@@ -413,9 +413,9 @@ timeout 3 strace -f -e trace=access,faccessat,stat,newfstatat -p <suspect_pid> 2
 
 根治 `dentry` Slab 泄漏与内核内存孤岛，必须同时堵住「应用侧不断造负缓存」和「内核侧回收不掉」两头，再配上跑在 OOM 前面的观测预警。
 
-1. **应用与镜像底座治理：立即注入 `NSS_SDB_USE_CACHE` 并淘汰老旧 NSS 版 `libcurl`**。对于短期内无法替换底座的遗留 RHEL/CentOS 7 镜像或静态工具，在容器 `Dockerfile`、Kubernetes Pod 模板以及宿主机 systemd unit 中统一显式设置 `NSS_SDB_USE_CACHE=yes`（或 `no`，两者均可直接绕过 `sdb_measureAccess` 的文件系统盲测循环 [[12]](https://bugzilla.redhat.com/show_bug.cgi?id=1044666) [[13]](https://bugzilla.redhat.com/show_bug.cgi?id=1571183)）。中长期治本方案是升级基础镜像与运行时依赖，将 `libcurl` 全面切换至现代 OpenSSL 3.x 后端（或 Go/Rust 原生 TLS 栈），并在 CI 镜像准入扫描中禁止老旧 `libnss3` 链接的 `curl` 回流；同时审计所有自研脚本与探针，杜绝任何「按请求 UUID 或时间戳拼接不存在文件路径再探测」的编码反模式。
-2. **内核与容器底座升级：迁移至 Linux 5.9+ 与 cgroups v2 统一对象级 Slab 计量**。在 Kubernetes 节点操作系统升级路线中，优先完成 cgroups v1 到 cgroups v2 的全面切换 [[6]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[15]](https://lwn.net/Articles/824216/)。启用新版对象级 `obj_cgroup` Slab 控制器后，所有容器共享同一套全局 SLUB 缓存池，不再因为短命容器退出而留下海量 per-memcg 碎片页与僵尸控制组，显著降低 `dentry` 与 Slab 孤岛化概率。对于个别因历史驱动锁死在 3.10/4.14 老旧 cgroups v1 内核上、暂时无法升级的节点，社区虽曾流行在启动参数中添加 `cgroup.memory=nokmem` 来规避 v1 僵尸 `memcg` 泄漏，但必须清楚其权衡代价：关闭 `kmem` 计量后，单个容器产生的内核内存不再受其 `limits.memory` 约束，恶意或失控容器可能直接把整台宿主机内存打爆，因此仅能作为向 cgroups v2 过渡前的短期权宜开关，并配合严格的宿主机级 Slab 告警看护。
-3. **VFS 回收与节点驱逐策略调优：审慎校准 `vm.vfs_cache_pressure` 与 kubelet 驱逐线**。在高频路径查询或边缘代理节点上，严禁把 `vm.vfs_cache_pressure` 调低于默认值 100；经压测评估后可适度上调至 150–200，促使内核更早清扫松散负 `dentry` [[5]](https://docs.kernel.org/admin-guide/sysctl/vm.html)（切忌盲目拉高到 500–1000，以免误洗热点正目录项引发元数据磁盘读飙升）。多路 NUMA 节点务必核查 `vm.zone_reclaim_mode = 0`。在 Kubernetes 节点侧需校准 kubelet `evictionHard`（`memory.available`）与 `system-reserved` [[16]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)；由于 kubelet 对被钉死 Slab 膨胀的感知常滞后于全局 OOM，不能仅依赖驱逐机制，必须叠加独立节点 Slab 告警。
+1. **应用与镜像底座治理：立即注入 `NSS_SDB_USE_CACHE` 并淘汰老旧 NSS 版 `libcurl`**。对于短期内无法替换底座的遗留 RHEL/CentOS 7 镜像或静态工具，在容器 `Dockerfile`、Kubernetes Pod 模板以及宿主机 systemd unit 中统一显式设置 `NSS_SDB_USE_CACHE=yes`（或 `no`，两者均可直接绕过 `sdb_measureAccess` 的文件系统盲测循环 [[7]](https://bugzilla.redhat.com/show_bug.cgi?id=1044666) [[8]](https://bugzilla.redhat.com/show_bug.cgi?id=1571183)）。中长期治本方案是升级基础镜像与运行时依赖，将 `libcurl` 全面切换至现代 OpenSSL 3.x 后端（或 Go/Rust 原生 TLS 栈），并在 CI 镜像准入扫描中禁止老旧 `libnss3` 链接的 `curl` 回流；同时审计所有自研脚本与探针，杜绝任何「按请求 UUID 或时间戳拼接不存在文件路径再探测」的编码反模式。
+2. **内核与容器底座升级：迁移至 Linux 5.9+ 与 cgroups v2 统一对象级 Slab 计量**。在 Kubernetes 节点操作系统升级路线中，优先完成 cgroups v1 到 cgroups v2 的全面切换 [[15]](https://docs.kernel.org/admin-guide/cgroup-v2.html) [[10]](https://lwn.net/Articles/824216/)。启用新版对象级 `obj_cgroup` Slab 控制器后，所有容器共享同一套全局 SLUB 缓存池，不再因为短命容器退出而留下海量 per-memcg 碎片页与僵尸控制组，显著降低 `dentry` 与 Slab 孤岛化概率。对于个别因历史驱动锁死在 3.10/4.14 老旧 cgroups v1 内核上、暂时无法升级的节点，社区虽曾流行在启动参数中添加 `cgroup.memory=nokmem` 来规避 v1 僵尸 `memcg` 泄漏，但必须清楚其权衡代价：关闭 `kmem` 计量后，单个容器产生的内核内存不再受其 `limits.memory` 约束，恶意或失控容器可能直接把整台宿主机内存打爆，因此仅能作为向 cgroups v2 过渡前的短期权宜开关，并配合严格的宿主机级 Slab 告警看护。
+3. **VFS 回收与节点驱逐策略调优：审慎校准 `vm.vfs_cache_pressure` 与 kubelet 驱逐线**。在高频路径查询或边缘代理节点上，严禁把 `vm.vfs_cache_pressure` 调低于默认值 100；经压测评估后可适度上调至 150–200，促使内核更早清扫松散负 `dentry` [[11]](https://docs.kernel.org/admin-guide/sysctl/vm.html)（切忌盲目拉高到 500–1000，以免误洗热点正目录项引发元数据磁盘读飙升）。多路 NUMA 节点务必核查 `vm.zone_reclaim_mode = 0`。在 Kubernetes 节点侧需校准 kubelet `evictionHard`（`memory.available`）与 `system-reserved` [[16]](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)；由于 kubelet 对被钉死 Slab 膨胀的感知常滞后于全局 OOM，不能仅依赖驱逐机制，必须叠加独立节点 Slab 告警。
 4. **可观测性前置防线：让 `Slab` / `SUnreclaim` 占比与增长斜率提前 10 天报警**。回到 `fig-05.svg` 那条平滑的红色斜线：每天净增 5.38 GiB 的慢性泄漏，其实从第 3 天起就已经显露无疑。在 Prometheus `node_exporter` 采集体系中补齐以下两条规则（切忌只盯 `SUnreclaim`，必须同时看管总 `Slab` 占比与斜率以覆盖被钉死的 `SReclaimable`），就能把凌晨 4 点的 P1 OOM 事故转化为白天排班时的 P2 例行工单：
 
 ```promql
@@ -452,37 +452,37 @@ and
 
 ## 参考文献
 
-[1] Linux Kernel Documentation. Overview of the Linux Virtual File System (dentry cache and negative dentries). (https://docs.kernel.org/filesystems/vfs.html)
+[1] Linux man-pages Project. `proc_meminfo(5)` — `/proc/meminfo` fields (`MemAvailable`, `Slab`, `SReclaimable`, `SUnreclaim`). [https://man7.org/linux/man-pages/man5/proc_meminfo.5.html](https://man7.org/linux/man-pages/man5/proc_meminfo.5.html)
 
-[2] Linux Kernel Documentation. Pathname lookup (RCU-walk, REF-walk, and dcache hash lookup). (https://docs.kernel.org/filesystems/path-lookup.html)
+[2] Linux Kernel Documentation. Short users guide for the slab allocator (`/proc/slabinfo` and slab diagnostics). [https://docs.kernel.org/admin-guide/mm/slab.html](https://docs.kernel.org/admin-guide/mm/slab.html)
 
-[3] Linux Kernel Documentation. Slab Allocation (SLUB allocator, per-CPU caches, and object alignment). (https://docs.kernel.org/mm/slab.html)
+[3] Linux man-pages Project. `slabinfo(5)` — Kernel slab allocator statistics format. [https://man7.org/linux/man-pages/man5/slabinfo.5.html](https://man7.org/linux/man-pages/man5/slabinfo.5.html)
 
-[4] Linux Kernel Documentation. Short users guide for the slab allocator (`/proc/slabinfo` and slab diagnostics). (https://docs.kernel.org/admin-guide/mm/slab.html)
+[4] Linux Kernel Documentation. Overview of the Linux Virtual File System (dentry cache and negative dentries). [https://docs.kernel.org/filesystems/vfs.html](https://docs.kernel.org/filesystems/vfs.html)
 
-[5] Linux Kernel Documentation. Documentation for `/proc/sys/vm/` (`drop_caches`, `vfs_cache_pressure`, `zone_reclaim_mode`, and OOM knobs). (https://docs.kernel.org/admin-guide/sysctl/vm.html)
+[5] Linux Kernel Documentation. Memory Resource Controller (cgroups v1 `kmem` accounting and per-memcg slab caches). [https://docs.kernel.org/admin-guide/cgroup-v1/memory.html](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html)
 
-[6] Linux Kernel Documentation. Control Group v2 (Memory Controller, unified slab accounting, and `memory.stat`). (https://docs.kernel.org/admin-guide/cgroup-v2.html)
+[6] Linux man-pages Project. `proc_pid_oom_score(5)` — OOM killer badness score calculation (`/proc/<pid>/oom_score`). [https://man7.org/linux/man-pages/man5/proc_pid_oom_score.5.html](https://man7.org/linux/man-pages/man5/proc_pid_oom_score.5.html)
 
-[7] Linux Kernel Documentation. Memory Resource Controller (cgroups v1 `kmem` accounting and per-memcg slab caches). (https://docs.kernel.org/admin-guide/cgroup-v1/memory.html)
+[7] Red Hat Bugzilla #1044666. Can curl HTTPS requests make fewer `access` system calls? (`NSS_SDB_USE_CACHE` and `sdb_measureAccess`). [https://bugzilla.redhat.com/show_bug.cgi?id=1044666](https://bugzilla.redhat.com/show_bug.cgi?id=1044666)
 
-[8] Linux Kernel Documentation. Page Reclaim (LRU lists, shrinkers, and watermark-driven direct reclaim). (https://docs.kernel.org/mm/page_reclaim.html)
+[8] Red Hat Bugzilla #1571183. When `NSS_SDB_USE_CACHE` not set, after `curl` accesses HTTPS, dentry increases and persists. [https://bugzilla.redhat.com/show_bug.cgi?id=1571183](https://bugzilla.redhat.com/show_bug.cgi?id=1571183)
 
-[9] Linux man-pages Project. `proc_meminfo(5)` — `/proc/meminfo` fields (`MemAvailable`, `Slab`, `SReclaimable`, `SUnreclaim`). (https://man7.org/linux/man-pages/man5/proc_meminfo.5.html)
+[9] Linux Kernel Documentation. Slab Allocation (SLUB allocator, per-CPU caches, and object alignment). [https://docs.kernel.org/mm/slab.html](https://docs.kernel.org/mm/slab.html)
 
-[10] Linux man-pages Project. `slabinfo(5)` — Kernel slab allocator statistics format. (https://man7.org/linux/man-pages/man5/slabinfo.5.html)
+[10] Roman Gushchin, LWN.net. The new cgroup slab memory controller (object-level `obj_cgroup` accounting replacing per-memcg slab caches). [https://lwn.net/Articles/824216/](https://lwn.net/Articles/824216/)
 
-[11] Linux man-pages Project. `proc_pid_oom_score(5)` — OOM killer badness score calculation (`/proc/<pid>/oom_score`). (https://man7.org/linux/man-pages/man5/proc_pid_oom_score.5.html)
+[11] Linux Kernel Documentation. Documentation for `/proc/sys/vm/` (`drop_caches`, `vfs_cache_pressure`, `zone_reclaim_mode`, and OOM knobs). [https://docs.kernel.org/admin-guide/sysctl/vm.html](https://docs.kernel.org/admin-guide/sysctl/vm.html)
 
-[12] Red Hat Bugzilla #1044666. Can curl HTTPS requests make fewer `access` system calls? (`NSS_SDB_USE_CACHE` and `sdb_measureAccess`). (https://bugzilla.redhat.com/show_bug.cgi?id=1044666)
+[12] Jonathan Corbet, LWN.net. Negative dentries, 20 years later (unbounded negative dcache growth and shrinker overhead). [https://lwn.net/Articles/890025/](https://lwn.net/Articles/890025/)
 
-[13] Red Hat Bugzilla #1571183. When `NSS_SDB_USE_CACHE` not set, after `curl` accesses HTTPS, dentry increases and persists. (https://bugzilla.redhat.com/show_bug.cgi?id=1571183)
+[13] Linux Kernel Documentation. Page Reclaim (LRU lists, shrinkers, and watermark-driven direct reclaim). [https://docs.kernel.org/mm/page_reclaim.html](https://docs.kernel.org/mm/page_reclaim.html)
 
-[14] Jonathan Corbet, LWN.net. Negative dentries, 20 years later (unbounded negative dcache growth and shrinker overhead). (https://lwn.net/Articles/890025/)
+[14] Linux Kernel Documentation. Pathname lookup (RCU-walk, REF-walk, and dcache hash lookup). [https://docs.kernel.org/filesystems/path-lookup.html](https://docs.kernel.org/filesystems/path-lookup.html)
 
-[15] Roman Gushchin, LWN.net. The new cgroup slab memory controller (object-level `obj_cgroup` accounting replacing per-memcg slab caches). (https://lwn.net/Articles/824216/)
+[15] Linux Kernel Documentation. Control Group v2 (Memory Controller, unified slab accounting, and `memory.stat`). [https://docs.kernel.org/admin-guide/cgroup-v2.html](https://docs.kernel.org/admin-guide/cgroup-v2.html)
 
-[16] Kubernetes Documentation. Node-pressure Eviction (`memory.available` threshold and node memory accounting). (https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)
+[16] Kubernetes Documentation. Node-pressure Eviction (`memory.available` threshold and node memory accounting). [https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)
 
 ---
 
