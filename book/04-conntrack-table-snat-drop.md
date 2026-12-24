@@ -405,16 +405,6 @@ or
 increase(node_nf_conntrack_stat_drop[1m]) > 0
 ```
 
-### 跨书深度原理回链
-
-本文聚焦于晚高峰 P1 告警响起后 15 分钟内的终端取证、假线索证伪与在线扩容闭环；若希望系统梳理 Linux 网络协议栈全貌、Kubernetes 服务数据面 eBPF 演进、标准化值班 SOP 或宏大级联事故的演化规律，可延伸阅读以下本系列兄弟专著：
-
-- 深入理解 Linux 网卡 NAPI 收包路径、Netfilter 五大钩子执行顺序、TCP 拥塞与重传状态机，以及 Cilium eBPF 替代 `kube-proxy` 的底层数据面机制，见 [《SRE 网络架构与排障实录》](https://zyaochen.github.io/sre-network/)（重点对照 `05-linux-netstack` 与 `15-k8s-service-ebpf`）；
-- 查阅 Linux 内核内存 Slab/vmalloc 分配模型、SoftIRQ 软中断调度与内核参数持久化调优基线，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 获取面向值班工程师的网络边界丢包分级处置清单、连接池治理规范与变更安全回滚模板，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照单点网关 1%–3% 建连超时如何叠加客户端盲目重试演变为全站级亚稳态雪崩的公开事故解剖，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 通过离散事件仿真在上线前定量压测不同短连接到达率、表上限与重试退避组合下的尾部超时相变点，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] Linux Kernel Documentation. Netfilter Conntrack Sysctl Variables (`nf_conntrack_max`, `nf_conntrack_buckets`, `nf_conntrack_tcp_timeout_time_wait`). [https://docs.kernel.org/networking/nf_conntrack-sysctl.html](https://docs.kernel.org/networking/nf_conntrack-sysctl.html)

@@ -71,28 +71,6 @@ pip install -r docs-site/requirements.txt
 mkdocs serve
 ```
 
-## SRE 正传十二书与五卷编外体系
-
-- **SRE 正传十二书**：
-  [SRE-RunBook](https://zyaochen.github.io/sre-runbook/) ·
-  [SRE-Network](https://zyaochen.github.io/sre-network/) ·
-  [SRE-System](https://zyaochen.github.io/sre-system/) ·
-  [SRE-Data](https://zyaochen.github.io/sre-data/) ·
-  [SRE-Observability](https://zyaochen.github.io/sre-observability/) ·
-  [SRE-Security](https://zyaochen.github.io/sre-security/) ·
-  [SRE-Runtime](https://zyaochen.github.io/sre-runtime/) ·
-  [SRE-Control](https://zyaochen.github.io/sre-control/) ·
-  [SRE-Facility](https://zyaochen.github.io/sre-facility/) ·
-  [SRE-AI-Infra](https://zyaochen.github.io/sre-ai-infra/) ·
-  [SRE-Platform](https://zyaochen.github.io/sre-platform/) ·
-  [SRE-Edge](https://zyaochen.github.io/sre-edge/)
-- **SRE 编外五卷**：
-  [分布式算法演进录](https://zyaochen.github.io/distributed-algorithms/) ·
-  [世界级生产事故解剖录](https://zyaochen.github.io/outage-anatomy/) ·
-  [SRE 架构评审与故障推演](https://zyaochen.github.io/sre-review-drills/) ·
-  [可靠性形式化验证与故障仿真](https://zyaochen.github.io/reliability-verification/) ·
-  [生产故障现场取证与排障实录](https://zyaochen.github.io/sre-debugging-labs/)（本书）
-
 ## 许可
 
 MIT License，见 [LICENSE](./LICENSE)。

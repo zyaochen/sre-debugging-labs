@@ -374,16 +374,6 @@ rate(node_pressure_io_waiting_seconds_total[1m]) > 0.10
 
 此外，建议把「64 GiB 以上主机检测 `vm.dirty_ratio > 0` 或 `vm.dirty_background_ratio > 0`」做成每日巡检红线，从配置审计源头杜绝默认百分比参数偷偷溜进新扩容的大内存节点。
 
-### 跨书深度原理回链
-
-本文聚焦于 60 秒周期性 8 秒落盘冻结的一线终端取证、阶梯止血与定量闭环；若希望系统补齐底层内核块层与虚拟内存实现、存储引擎刷盘机制、标准应急响应 SOP 以及宏观级联事故案例，可顺着以下五条脉络延伸阅读本系列兄弟专著：
-
-- 系统拆解 Linux VFS、Page Cache 脏页回收、ext4 日志子系统、`blk-mq` 多队列架构与 NVMe 硬件流水线原理，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 深入对照数据库 WAL 落盘、LSM-Tree Compaction 写放大与存储引擎刷盘停顿（Write Stall）的成因与规避策略，见 [《SRE 数据与存储系统》](https://zyaochen.github.io/sre-data/)；
-- 查阅值班故障止血边界、在线内核参数灰度变更守则与大容量节点过载保护演练清单，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 复盘单节点周期性慢 I/O 与写入阻塞如何经由客户端超时重试队列放大、最终拖垮上游采集与消费集群的真实故障链条，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 了解如何围绕秒级高分辨率采样、直方图指标与 Linux PSI 构建抗均值失真的存储与系统监控告警体系，见 [《SRE 可观测性工程》](https://zyaochen.github.io/sre-observability/)。
-
 ## 参考文献
 
 [1] Linux Kernel Documentation. Documentation for `/proc/sys/vm/*` (`dirty_background_ratio`, `dirty_ratio`, `dirty_background_bytes`, `dirty_bytes`, `dirty_expire_centisecs`, `dirty_writeback_centisecs`). [https://docs.kernel.org/admin-guide/sysctl/vm.html](https://docs.kernel.org/admin-guide/sysctl/vm.html)

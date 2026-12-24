@@ -407,16 +407,6 @@ mysql_info_schema_innodb_trx_max_age_seconds > 60
 
 三条前置告警组合拳把原本只能在 P99 飙升 40 倍后被动救火的 P1 事故，提前了至少 45 分钟拦截在 P2 预警阶段。
 
-### 跨书深度原理回链
-
-本文聚焦于数据库突发 40 倍延迟跳变后 15 分钟内的一线终端取证与假设树排错；若希望进一步系统掌握 InnoDB 存储引擎底层页结构、值班数据库应急 SOP、数据面故障如何向上游级联放大以及事前建模验证方法，可按以下路径延伸阅读本系列兄弟专著：
-
-- 深入剖析 InnoDB B+Tree 聚簇/二级索引物理布局、MVCC 版本链、Undo/Redo 日志协同与持久化统计采样算法，见 [《SRE 数据存储与引擎工程》](https://zyaochen.github.io/sre-data/)；
-- 查阅面向一线值班的 MySQL 长事务查杀、执行计划回滚、主库 CPU 过载降级与变更熔断标准化手册，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 构建覆盖 `INNODB_METRICS`、`performance_schema` 摘要视图与扫描放大比的数据库黄金指标体系，见 [《SRE 可观测性工程》](https://zyaochen.github.io/sre-observability/)；
-- 对照单条核心表查询计划翻车如何通过连接池耗尽、超时重试风暴传导至全链路雪崩的宏观崩塌机理，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用离散事件仿真在上线前定量模拟不同写入吞吐、隔离级别与空闲事务超时阈值下的 Purge 积压相变曲线，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] MariaDB Server Documentation. `SHOW ENGINE INNODB STATUS` (TRANSACTIONS section, `Trx id counter`, and `History list length`). [https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-engine-innodb-status](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-engine-innodb-status)

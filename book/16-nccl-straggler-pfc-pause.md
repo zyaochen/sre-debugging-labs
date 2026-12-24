@@ -405,16 +405,6 @@ export TORCH_NCCL_DEBUG_INFO_TEMP_FILE="/var/log/train-llm/nccl_flight_recorder/
 环形缓冲在每个 Rank 仅占几 MB 内存，持续记录最近 2,000 次 Collective 的入队与完成时间戳，一旦超时或慢卡告警即可自动落盘直指最慢 Rank。
 5. **弹性热备池与异步 Checkpoint 自动续训**。在万卡级集群中，PCIe 降速与硬件微劣化属于必然常态（如 Llama 3 在 16,384 卡 H100 集群 54 天内记录的数百次硬件中断实践 [[15]](https://arxiv.org/abs/2407.21783)）。结合异步落盘 Checkpoint、`torchrun` 弹性替补 [[12]](https://pytorch.org/docs/stable/elastic/run.html) 与 2%–3% 已预检热备节点，方能在单卡退化时 5 分钟内自动隔离换机、恢复 1.44 s 满血步时。
 
-### 跨书深度原理回链
-
-本文聚焦于千卡训练告警响起后 15 分钟内的一线终端取证、假线索证伪与硬件/网络跨层闭环；若希望系统补齐大模型训练基础设施架构、RoCEv2 拥塞控制协议细节、Linux PCIe/DMA 内核路径、大规模集群级联崩塌复盘或事前仿真建模，可沿以下路径延伸阅读本系列兄弟专著：
-
-- 深入理解千卡至万卡 GPU 集群的 Rail-Optimized 拓扑设计、NCCL Ring/Tree 算法、3D 并行通信重叠与 MFU 性能建模，见 [《SRE AI 基础设施工程》](https://zyaochen.github.io/sre-ai-infra/)；
-- 系统掌握无损以太网 RoCEv2、DCQCN ECN 队列水线调优、IEEE 802.1Qbb PFC 死锁机理与交换机共享缓存调度，见 [《SRE 网络与边界原理》](https://zyaochen.github.io/sre-network/)；
-- 查阅 Linux PCIe 子系统枚举、AER 错误处理、NUMA/PCIe Root Complex 拓扑亲和性与零拷贝 DMA 内核机制，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 对照单点硬件微劣化如何经由同步栅栏与无损流控级联放大为整集群算力雪崩的宏观故障解剖，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 借助离散事件仿真（DES）在上线前定量模拟不同 ECN 水线、PFC Watchdog 阈值与单卡带宽衰减比例下的步时相变拐点，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] Linux man-pages Project. `lspci(8)` — List All PCI Devices (`LnkCap` and `LnkSta` Link Speed/Width Diagnostics). [https://man7.org/linux/man-pages/man8/lspci.8.html](https://man7.org/linux/man-pages/man8/lspci.8.html)

@@ -102,18 +102,6 @@ class TestCheckBookDbg(unittest.TestCase):
         errs, _ = cb.check_article(p)
         self.assertTrue(any("missing DBG core section" in e for e in errs), errs)
 
-    def test_insufficient_cross_links_fails(self):
-        p = self.book / "01-sample.md"
-        p.write_text(
-            self._valid_article().replace(
-                "https://zyaochen.github.io/reliability-verification/01-b/",
-                "https://zyaochen.github.io/sre-debugging-labs/02-self/",
-            ),
-            encoding="utf-8",
-        )
-        errs, _ = cb.check_article(p)
-        self.assertTrue(any("unique cross-book links" in e for e in errs), errs)
-
     def test_reference_format_blank_line_and_order(self):
         p = self.book / "01-sample.md"
         p.write_text(

@@ -440,16 +440,6 @@ and
 
 把这两条规则接入节点健康大盘，同时在容器视图旁边常驻展示宿主机 `Slab = SReclaimable + SUnreclaim` 堆叠曲线，运维人员就再也不会被「进程 RSS 合计仅 36.2 GiB」的假象蒙蔽。
 
-### 跨书深度原理回链
-
-本文聚焦于节点反复触发 OOM 却不见进程 RSS 增长时的 15 分钟终端取证与假设树排错；若希望系统补齐 Linux 虚拟文件系统、SLUB 分配器源码、值班应急规范或宏观故障演进机理，可延伸阅读本系列兄弟专著：
-
-- 系统学习 Linux VFS `dentry`/`inode` 哈希缓存、SLUB 分配器每核页池、伙伴系统水位线与 cgroups v2 内存控制器的底层内核实现，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 查阅面向一线值班的节点内存压力处置 SOP、安全排空与灰度换机检查清单，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 构建覆盖进程 RSS、内核 `SReclaimable`/`SUnreclaim`、页回收扫描速率与 PSI 内存停滞的全栈可观测性大盘与高信噪比告警规则，见 [《SRE 可观测性工程》](https://zyaochen.github.io/sre-observability/)；
-- 对照单机内核内存孤岛如何经由集群节点滚动 OOM、重调度雪崩与副本数跌穿演变为全局容量崩塌的宏观事故解剖，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用定量容量与离散事件模型评估慢性内存泄漏斜率、节点平均存活周期与滚动重建频率之间的关系，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] Linux man-pages Project. `proc_meminfo(5)` — `/proc/meminfo` fields (`MemAvailable`, `Slab`, `SReclaimable`, `SUnreclaim`). [https://man7.org/linux/man-pages/man5/proc_meminfo.5.html](https://man7.org/linux/man-pages/man5/proc_meminfo.5.html)

@@ -401,16 +401,6 @@ and
 
 第二条比值告警极具实战价值：它专门捕捉「真实停顿远大于 JMX 汇报值」的口径分裂现象，无论是计数循环、JNI 临界区、反优化风暴还是 `mmap` 缺页，只要 TTSP 开始抬头，值班群就能在 P999 击穿 SLO 之前拿到精准定位线索。
 
-### 跨书深度原理回链
-
-本文聚焦于告警响起后 15 分钟内围绕 JVM 安全点日志、无偏采样与编译器标志展开的一线终端取证；若希望系统补齐底层操作系统虚拟内存与信号机制、抗口径失真的可观测性体系、标准化应急响应流程或全链路级联崩塌案例，可按以下路径延伸阅读本系列兄弟专著：
-
-- 深入理解 Linux `mprotect` 页保护、`SIGSEGV` 硬件陷阱分发、`futex` 线程挂起唤醒与内存映射脏页回写机理，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 系统构建覆盖 JFR 持续剖析、统一日志解析与抗 JMX 统计盲区的多维运行时监控体系，见 [《SRE 可观测性工程》](https://zyaochen.github.io/sre-observability/)；
-- 查看面向在线 Java 核心服务的标准化 P1 尾延迟应急手册、无损现场保全脚本清单与批流隔离演练 SOP，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照单节点亚秒至秒级运行时冻结如何叠加连接池耗尽与上游重试风暴、最终演变为全站雪崩的真实事故解剖，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 在服务上线前用离散事件仿真定量评估周期性停顿窗口与队列排队积压之间的非线性放大边界，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] OpenJDK JEP 158. Unified JVM Logging (`-Xlog:safepoint`, Tag Selection, and Asynchronous Logging Evolution). [https://openjdk.org/jeps/158](https://openjdk.org/jeps/158)

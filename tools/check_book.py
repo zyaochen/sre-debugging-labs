@@ -109,12 +109,6 @@ NUMERIC_CODE_SPAN = re.compile(
 )
 
 FORENSICS_REF = re.compile(r"tools/forensics\.py\s+([a-z0-9_-]+|--verify-all)")
-DBG_CROSS_LINK = re.compile(
-    r"https://zyaochen\.github\.io/"
-    r"(?!sre-debugging-labs/)"
-    r"(?:sre-[a-z-]+|outage-anatomy|sre-review-drills|reliability-verification|distributed-algorithms)/"
-    r"[^\s)\]>\"']*"
-)
 DBG_SECTION_RULES = (
     (
         "现场证据/告警与初始现场",
@@ -336,11 +330,6 @@ def check_article(path, strict_links=True):
         if valid_cases < 1:
             errors.append(
                 "missing reference to at least 1 real tools/forensics.py <case_id>"
-            )
-        cross_links = set(DBG_CROSS_LINK.findall(text))
-        if len(cross_links) < 3:
-            errors.append(
-                f"only {len(cross_links)} unique cross-book links, need at least 3"
             )
 
     # links to other articles must resolve; the footer links the index

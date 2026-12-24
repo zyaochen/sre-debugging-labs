@@ -386,16 +386,6 @@ rate(container_pressure_cpu_waiting_seconds_total{container!=""}[1m]) > 0.05
 
 当节流周期占比在日常流量爬升期突破 10%、或 PSI CPU `some` 占比越过 5% 时，接口 P99 通常还处于 25–35 ms 的安全区边缘，此时触发 P2 预警工单就能把原本会在大促当天爆发的 P1 故障消灭在排班白天。
 
-### 跨书深度原理回链
-
-本文聚焦于告警响起后 15 分钟内的一线终端取证与假设树排错；若希望系统补齐底层 Linux 调度器机制、故障响应 SOP、同类宏观事故复盘或事前形式化建模方法，可按以下路径延伸阅读本系列兄弟专著：
-
-- 深入理解 Linux CFS/EEVDF 调度器红黑树、cgroups v2 统一层级资源控制与内核 PSI 源码实现，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 查看面向值班工程师的标准化 CPU 尾延迟处置手册、SLO 错误预算消耗策略与紧急降级演练框架，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照单点微突发节流如何与上游重试风暴耦合演变为全链路级联雪崩的宏观崩塌机理，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用离散事件仿真（DES）在上线前定量模拟不同 `cpu.max`、`cpu.max.burst` 与线程池规模组合下的尾延迟相变曲线，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)；
-- 了解如何围绕 RED/USE 与 PSI 构建抗均值失真的多维可观测性大盘与高信噪比告警，见 [《SRE 可观测性工程》](https://zyaochen.github.io/sre-observability/)。
-
 ## 参考文献
 
 [1] Linux Kernel Documentation. Control Group v2 (CPU Controller, `cpu.max`, `cpu.max.burst`, `cpu.stat`, `cpu.weight`). [https://docs.kernel.org/admin-guide/cgroup-v2.html](https://docs.kernel.org/admin-guide/cgroup-v2.html)

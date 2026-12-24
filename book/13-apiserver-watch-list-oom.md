@@ -465,16 +465,6 @@ max by (priority_level) (
 
 配合基于审计日志的离线日报（每周自动汇总 Top 10 未携带 `resourceVersion=0` 或单响应大于 5 MiB 的 LIST 调用方 ServiceAccount 并推送给对应研发团队），就能把隐蔽的轮询反模式拦截在灰度或日常低峰期，不再等到发版当天击穿 P0 红线。
 
-### 跨书深度原理回链
-
-本文聚焦于告警拉响后 15 分钟内的终端现场保全、假设树证伪与定量闭环；若希望系统深入学习 Kubernetes 控制面内部机制、调度与流控算法、标准化应急手册或事前仿真验证方法，可按以下主题延伸阅读本系列兄弟专著：
-
-- 系统拆解 Kubernetes 控制面 `kube-apiserver`、`cacher` Watch Cache 环形缓冲、APF Shuffle Sharding 与 `client-go` Informer 源码架构，见 [《SRE 平台与云原生架构》](https://zyaochen.github.io/sre-platform/)；
-- 深入理解多租户控制面隔离、优先级队列调度、过载保护与级联反压的通用控制理论，见 [《SRE 控制面与调度架构》](https://zyaochen.github.io/sre-control/)；
-- 查阅控制面 P0 故障标准化值班响应 SOP、高危变更灰度策略与变更回滚决策树，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照单点控制面内存 OOM 如何通过全集群 Watch 断连重同步放大为多组件级联瘫痪的宏观故障模型，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用离散事件仿真定量评估不同集群 Pod 规模、APF Seat 配额与 `GOMEMLIMIT` 组合下的控制面 OOM 相变边界，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] Kubernetes Documentation. API Priority and Fairness. [https://kubernetes.io/docs/concepts/cluster-administration/flow-control/](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/)

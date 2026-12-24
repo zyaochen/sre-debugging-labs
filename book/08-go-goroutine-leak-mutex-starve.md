@@ -468,16 +468,6 @@ histogram_quantile(0.99, sum by (le, instance) (rate(go_sched_latencies_seconds_
 
 4. **代码评审并发架构红线**：针对高 QPS 网关类 Go 服务制定三条审查清单——其一，凡是启动匿名 `go func()`，必须明确说明退出条件、归属生命周期以及是否响应 `ctx.Done()`；其二，所有无缓冲 channel 发送方必须配对 `select` 超时或取消分支，严禁假设消费方永远存活；其三，QPS 超过数千次的全局读多写少共享映射禁止直接挂一把粗粒度 `sync.RWMutex`（写锁到来时仍会饥饿全部读者），优先采用 `atomic.Pointer` 不可变快照替换或固定分片锁。
 
-### 跨书深度原理回链
-
-本文聚焦告警响起后 15 分钟内的一线 Go 运行时终端取证、假线索证伪与双因闭环；若希望系统延伸阅读底层操作系统调度、多维可观测性体系、值班响应手册与宏观雪崩案例，可按以下路径继续深入本系列兄弟专著：
-
-- 深入理解 Linux 进程线程模型、多核 CPU 缓存一致性（MESI / False Sharing）以及操作系统调度器与用户态 M:N 协程调度器的交互机制，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 了解如何将 Go `runtime/metrics`、持续剖析（Continuous Profiling）与高信噪比斜率告警纳入统一可观测性大盘，避免被平滑均值与静态阈值蒙蔽，见 [《SRE 可观测性工程》](https://zyaochen.github.io/sre-observability/)；
-- 查阅值班现场针对内存泄漏、协程暴涨与尾延迟断崖的标准化分级止血 SOP、标本留证与滚动重启剧本，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照单点微泄漏或局部锁退化如何通过超时重试与级联队列耦合演变为全站雪崩的经典公开故障复盘，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用排队论与离散事件仿真在上线前定量模拟不同锁竞争度与 GC 停顿分布下的非线性尾延迟相变边界，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] Go Standard Library Documentation. Package `runtime/pprof` (`goroutine`, `mutex`, `block`, and `heap` profiles). [https://pkg.go.dev/runtime/pprof](https://pkg.go.dev/runtime/pprof)

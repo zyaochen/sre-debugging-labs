@@ -419,16 +419,6 @@ increase(node_netstat_TcpExt_TCPMTUPFail[5m]) > 5
 
 当新隧道割接或安全组策略变更刚一落地，配对探针就会在 15 秒内亮起红灯，把潜在的 P1 跨区事故扼杀在灰度验证窗口。
 
-### 跨书深度原理回链
-
-本文聚焦于告警爆发后 15 分钟内的终端取证、二分排除与快速破冰；若希望系统补齐底层 TCP/IP 协议栈与隧道封装原理、边缘防火墙与 Anycast 架构实践、标准化值班处置 SOP 或宏观事故复盘案例，可延伸阅读以下兄弟专著：
-
-- 深入理解以太网帧、IPv4/IPv6 分片机制、VXLAN/Geneve/WireGuard 覆盖网络封装与 Linux 协议栈路由缓存实现，见 [《SRE 网络与协议栈原理》](https://zyaochen.github.io/sre-network/)；
-- 了解公网边缘、Anycast 四层负载均衡与多云边界网关如何在复杂防火墙环境下保障 PMTUD 与 MSS 钳制不失效，见 [《SRE 边缘与接入架构》](https://zyaochen.github.io/sre-edge/)；
-- 获取面向值班工程师的跨区网络割接前自检清单、防火墙变更审批门禁与大包拨测标准化 Runbook，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照隐性网络黑洞如何与业务客户端 15 秒同步超时及重试风暴耦合，从单一跨区链路演变为全站雪崩的宏观崩塌机理，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 了解如何设计能够穿透小包探活盲区的合成拨测与传输层协议栈指标告警体系，见 [《SRE 可观测性工程》](https://zyaochen.github.io/sre-observability/)。
-
 ## 参考文献
 
 [1] Linux man-pages Project. `ping(8)` — Send ICMP ECHO_REQUEST (`-M do` DF flag and `-s` payload sizing). [https://man7.org/linux/man-pages/man8/ping.8.html](https://man7.org/linux/man-pages/man8/ping.8.html)

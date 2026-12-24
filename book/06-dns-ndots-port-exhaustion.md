@@ -376,16 +376,6 @@ node_sockstat_TCP_tw > 18000
 ) > 0.50
 ```
 
-### 跨书深度原理回链
-
-本文围绕午后 P1 告警现场展开 15 分钟终端取证与假设树排错；若希望系统深入 Linux Netfilter/TCP 协议栈源码、Kubernetes 网络数据面演进、同类 DNS 雪崩公开事故复盘或一线值班处置手册，可延伸阅读本系列兄弟专著：
-
-- 深入梳理 Linux Netfilter conntrack 哈希表、iptables/IPVS/eBPF 数据面转发路径、TCP `TIME_WAIT` 状态机与临时端口分配机理，见 [《SRE 网络与边界原理》](https://zyaochen.github.io/sre-network/)；
-- 系统掌握 Kubernetes Service 发现、CoreDNS 架构调优、NodeLocal DNSCache 生产部署清单与 kube-proxy 替代方案，见 [《SRE 云原生与平台工程》](https://zyaochen.github.io/sre-platform/)；
-- 从内核协议栈与系统调用视角理解 `getaddrinfo(3)`、`connect(2)`、`sysctl` 网络命名空间隔离与套接字内存回收机制，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 对照单点 DNS 超时或端口耗尽如何在微服务扇出与重试风暴下放大为全局级联雪崩的经典复盘，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 获取面向值班工程师的网络边界故障急救 SOP、止血回滚检查表与容量压测准入规范，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)。
-
 ## 参考文献
 
 [1] Kubernetes Documentation. DNS for Services and Pods (`dnsPolicy`, `dnsConfig`, and default `ndots:5`). [https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
