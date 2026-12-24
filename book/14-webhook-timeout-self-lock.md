@@ -313,7 +313,7 @@ $$
 - **慎用 `reinvocationPolicy: IfNeeded`**：当集群存在多个变更 Webhook 且后者修改了对象时，`IfNeeded` 会触发 `kube-apiserver` 二次回调前者。正常期用于解决插件顺序依赖，但在下游超时故障期会把单请求准入耗时与 APF 槽位占用直接翻倍，生产环境应默认保持 `Never`。
 - **善用 `matchConditions`（CEL 前置短路）**：Kubernetes 1.30 GA 的 `matchConditions` 允许在 Webhook 对象中编写最多 64 条轻量 CEL 表达式，在 `kube-apiserver` 进程内存里微秒级求值；将排除系统命名空间、排除 `system:serviceaccount:kube-system:*` 及显式跳过注解前置到 `matchConditions` 中，可在发出外部 HTTPS 请求前直接短路放行，把潜在死锁面压缩至物理最小。
 
-## 最小取证命令卡片与防复发回链
+## 最小取证命令卡片与防复发映射
 
 单次事故解套只能保住今晚的睡眠，真正的 SRE 交付必须把本次教训转化为两件武器：一张在任何集群发生疑似自锁时 60 秒内即可照方抓药的终端取证命令卡片，以及一套从拓扑高可用到进程内 CEL 策略迁移的四阶防复发工程基线。
 

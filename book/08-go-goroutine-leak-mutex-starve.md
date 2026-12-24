@@ -392,7 +392,7 @@ func (r *Registry) Update(mutate func(next RouteTable)) {
 
 对于写频率更高、不适合整表 Copy-On-Write 的大尺寸路由映射，则可退一步采用固定 64 或 256 分片的 `shardedRegistry`（按 Key FNV-1a 哈希映射到独立 `sync.RWMutex` 分片，将单锁争用度直接稀释两个数量级）或在特定只增不删/键集稳定场景评估标准库 `sync.Map` [[13]](https://pkg.go.dev/sync) [[15]](https://pkg.go.dev/sync/atomic)。无论选择 `atomic.Pointer` 还是分片锁，核心目标一致：把高频读路径从单一全局互斥锁上彻底解耦，使其永远没有机会触碰 1 ms 饥饿红线。
 
-## 最小取证命令卡片与防复发回链
+## 最小取证命令卡片与防复发映射
 
 单次救火结束不代表系统获得免疫。要把本次破案经验固化为团队的肌肉记忆，需要同步落地终端取证速查卡、运行时剖析常态化配置、CI 泄漏门禁以及跑在断崖前面的斜率告警。
 

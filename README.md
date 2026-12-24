@@ -4,7 +4,7 @@
 - 目录入口：[`book/README.md`](./book/README.md)（`DBG-00`）
 - 交互游乐场：<https://zyaochen.github.io/sre-debugging-labs/playground/>，覆盖全部 18 案（六大故障域破案台 + 跨 18 案值班盲测抽案 + 18 案六域全景剧场），终端快照与波形直接由 `tools/forensics.py --seed 42` 导出，零后端纯浏览器运行
 
-一本面向一线值班终端的个人故障取证笔记，也是五卷 SRE 编外体系的第五卷。全书围绕六大基础设施故障域（Linux 系统与内核、网络与边界、语言运行时、存储与数据面、云原生与平台控制面、AI 基础设施与 GPU）组织 **18 篇现场破案实录** 与 **1 篇全景症状反查总表**（`DBG-01` 至 `DBG-19`，另加总览 `DBG-00` 共 **20 章**，正文与索引合计 **62.9 万字符**），配套纯 Python 标准库确定性取证引擎 [`tools/forensics.py`](./tools/forensics.py)（18 个故障场景、`seed=42` 字节级可复现）、**114 张**零第三方依赖 Excalidraw 手绘风矢量图（内建 XML 文本碰撞检测）以及 **303 条次**公开权威技术文献引用。
+一本面向一线值班终端的个人故障取证笔记。全书围绕六大基础设施故障域（Linux 系统与内核、网络与边界、语言运行时、存储与数据面、云原生与平台控制面、AI 基础设施与 GPU）组织 **18 篇现场破案实录** 与 **1 篇全景症状反查总表**（`DBG-01` 至 `DBG-19`，另加总览 `DBG-00` 共 **20 章**，正文与索引合计 **62.9 万字符**），配套纯 Python 标准库确定性取证引擎 [`tools/forensics.py`](./tools/forensics.py)（18 个故障场景、`seed=42` 字节级可复现）、**114 张**零第三方依赖 Excalidraw 手绘风矢量图（内建 XML 文本碰撞检测）以及 **303 条次**公开权威技术文献引用。
 
 ## 这本书做什么、不做什么
 
@@ -13,8 +13,7 @@
   - 严格区分「30 秒只读现场保全 → 1 分钟业务止血 → 5–15 分钟假设树逐条证伪 → 跨层定量取证闭环」，避免盲目重启抹除内核与运行时证据。
   - 用 `tools/forensics.py` 把每案的 3 组原始终端快照、定量复算断言和 `series_plot` 异常波形绑定为可本地运行与 CI 回归校验的可执行代码。
 - **不做什么**：
-  - 不替代纵向系统原理手册与完整配置百科；底层机制与容量算术通过跨书回链直达十二卷 SRE 正传。
-  - 不逐分钟复原公开历史事故编年史，也不替代形式化验证或白板架构评审；这些视角分别落在其余四卷编外姊妹书。
+  - 不替代纵向系统原理手册、完整配置百科或事后事故编年史；全书全部从值班终端第一屏残缺信号切入，训练只读保全、假线索证伪与定量取证闭环。
   - 仓库全部 18 个故障现场均为脱敏合成的【示意】案例，不涉及任何具体组织或线上环境数据。
 
 ## 全书 20 章目录
@@ -40,7 +39,7 @@
 | AI基础设施与GPU | DBG-16 | [千卡训练步时翻倍且全员 GPU 100%：单卡 PCIe 降速叠加 RoCEv2 PFC 反压传染](./book/16-nccl-straggler-pfc-pause.md) | `nccl_pfc_straggler` |
 | AI基础设施与GPU | DBG-17 | [QPS 仅涨 15% 却 TTFT 暴涨 12 倍：KV Cache 打满触发连续 Preemption 与 Prefix 失配](./book/17-vllm-kv-preemption-ttft-cliff.md) | `vllm_kv_preemption` |
 | AI基础设施与GPU | DBG-18 | [第 4000 步 Loss 突现 NaN 且进程不退出：单卡 ECC 静默位翻转经 AllReduce 传染全局](./book/18-gpu-xid-ecc-silent-nan.md) | `gpu_xid_ecc_nan` |
-| 索引 | DBG-19 | [生产故障症状反查总表、跨层取证命令矩阵与全系列回链](./book/19-forensics-symptom-atlas.md) | 18 案症状速查与 16 书全景回链 |
+| 索引 | DBG-19 | [生产故障症状反查总表、跨层取证命令矩阵与十二域落点](./book/19-forensics-symptom-atlas.md) | 18 案症状速查与 16 书全景回链 |
 
 ## 本地运行与校验
 
@@ -59,7 +58,7 @@ python3 tools/forensics.py --verify-all
 # 校验全部 114 张手绘 SVG 字节一致且无文本重叠
 python3 tools/sketch_svg.py --check
 
-# 运行全书 20 章结构、引文 1:1 对账、图题、跨书链接与文风门禁
+# 运行全书 20 章结构、引文 1:1 对账、图题与文风门禁
 python3 tools/check_book.py --all
 
 # 运行单元测试
