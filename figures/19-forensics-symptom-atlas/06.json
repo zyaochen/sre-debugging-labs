@@ -1,79 +1,83 @@
 {
   "type": "matrix_diff",
-  "title": "SRE 编外五部曲职责分工与 12 本正传双向知识闭环矩阵",
-  "subtitle": "从一线终端取证（DBG）出发，向上串联历史复盘、评审推演、形式化验证、算法演进与 12 本正传底座",
-  "badge": "体系全景",
+  "title": "六大基础设施故障域现场取证矩阵：从第一屏残缺信号到定量根因闭环",
+  "subtitle": "汇总全书 18 案终端取证主线：每域锁定 30 秒保全命令、高频假线索陷阱与一锤定音证据",
+  "badge": "取证全景",
   "width": 1160,
-  "name_col_title": "编外专著（代号）",
+  "name_col_title": "基础设施故障域",
   "name_col_width": 196,
   "columns": [
-    "核心问题视角",
-    "主力交付物与验证载体",
-    "何时优先查阅本书",
-    "主要回链的 12 本正传底座"
+    "第一屏典型迷惑信号",
+    "30 秒只读保全优先命令",
+    "最易踩中的干扰假线索",
+    "终极定音定量证据"
   ],
-  "col_weights": [1.0, 1.15, 1.0, 1.15],
+  "col_weights": [
+    1.0,
+    1.15,
+    1.0,
+    1.15
+  ],
   "rows": [
     {
-      "name": "生产故障现场取证",
-      "subtitle": "sre-debugging-labs (DBG)",
-      "badge": "本书 · 一线终端",
+      "name": "Linux 系统与内核",
+      "subtitle": "DBG-01 至 DBG-03",
+      "badge": "内核与 cgroups",
       "tone": "blue",
       "cells": [
-        "告警响起前 15 分钟如何不重启、不误判、用命令行破案",
-        "18 起六域排障实录 + tools/forensics.py 确定性取证引擎",
-        "P0/P1 值班现场、排查假线索、演练终端只读保全与证伪",
-        "SYS、NET、RT、DATA、PLT、AI、OBS（底层计数器与机制）"
+        "宿主机 CPU/RSS 正常但 P99 飙升或节点 OOM",
+        "cpu.stat、psi、slabtop、/proc/meminfo",
+        "只看 top 总利用率或误判业务代码内存泄漏",
+        "nr_throttled 占比、脏页硬阈值、dentry Slab 孤岛"
       ]
     },
     {
-      "name": "世界级事故解剖录",
-      "subtitle": "outage-anatomy (PM)",
-      "badge": "宏观级联复盘",
-      "tone": "red",
-      "cells": [
-        "微小触发如何借 12 类放大器酿成小时级全球灾难",
-        "22 起 2012-2025 真实公开事故档案 + 独立复算脚本",
-        "写根因复盘、审视多活孤岛、警惕配置秒推与监控自依赖",
-        "CTL、EDGE、FAC、OBS、PLT、SEC（全域韧性与恢复链）"
-      ]
-    },
-    {
-      "name": "架构评审与故障推演",
-      "subtitle": "sre-review-drills (DRILL)",
-      "badge": "事前桌面推演",
-      "tone": "amber",
-      "cells": [
-        "上线前如何用 50 道架构红队题逼出单点与亚稳态隐患",
-        "10 大专题 50 道高难推演题 + 评分校准矩阵",
-        "重大变更评审、晋升答辩、架构红蓝对抗与容灾演练设计",
-        "SRE、CTL、DATA、NET、PLT、AI（架构设计边界）"
-      ]
-    },
-    {
-      "name": "形式化验证与仿真",
-      "subtitle": "reliability-verification (VER)",
-      "badge": "数学与仿真证明",
-      "tone": "purple",
-      "cells": [
-        "并发协议与重连风暴能否用 TLA+ 与 DES 提前证明无死锁",
-        "9 套 CI 真跑 TLA+ 规约 + 10 组离散事件仿真模型",
-        "验证租约切主、限流熔断、连接池队头阻塞与重试亚稳态",
-        "CTL、DATA、NET、RT、AI（定量队列与安全不变量）"
-      ]
-    },
-    {
-      "name": "分布式算法演进录",
-      "subtitle": "distributed-algorithms (DIST)",
-      "badge": "理论与协议基石",
+      "name": "网络与边界",
+      "subtitle": "DBG-04 至 DBG-06",
+      "badge": "连接与协议栈",
       "tone": "teal",
       "cells": [
-        "共识、时钟、复制与分区容错协议为何演进成今天的形态",
-        "24 篇协议演进脉络 + 23 组交互仿真与 Mini-DST",
-        "理解 Raft/Paxos、MVCC、一致性哈希与分布式协调根基",
-        "DATA、CTL、NET、SYS（分布式底座理论谱系）"
+        "间歇建连超时、高重传或偶发 SYN 丢包",
+        "ss -s、nstat、conntrack -S、ethtool -S",
+        "盲目调大超时或反复重试放大队头阻塞",
+        "conntrack 满表、SYN Cookie 退化、微突发丢包计数"
+      ]
+    },
+    {
+      "name": "语言运行时",
+      "subtitle": "DBG-07 至 DBG-09",
+      "badge": "JVM / Go / 原生",
+      "tone": "amber",
+      "cells": [
+        "延迟周期毛刺、线程/协程暴涨或堆外膨胀",
+        "jcmd/jfr、pprof、malloc/arena 统计、perf",
+        "只盯业务 GC 曲线而忽略安全点或分配器碎片",
+        "STW 停顿拆分、Goroutine 泄漏栈、mmap/arena 驻留"
+      ]
+    },
+    {
+      "name": "存储与数据面",
+      "subtitle": "DBG-10 至 DBG-12",
+      "badge": "DB / 缓存 / MQ",
+      "tone": "purple",
+      "cells": [
+        "查询突然雪崩、主从复制卡顿或缓存穿透",
+        "EXPLAIN ANALYZE、慢日志、复制延迟、锁等待",
+        "未核对执行计划与长事务就直接重启实例",
+        "索引失效、MVCC 历史版本膨胀、热键惊群放大倍率"
+      ]
+    },
+    {
+      "name": "云原生与 AI 算力",
+      "subtitle": "DBG-13 至 DBG-18",
+      "badge": "K8s 与 GPU 集群",
+      "tone": "red",
+      "cells": [
+        "Pod 调度卡死、控制面限流或万卡训练掉速",
+        "kubectl events、apiserver 指标、dcgmi、ibstat",
+        "在未隔离故障域前盲目扩容加重控制面风暴",
+        "Webhook 死锁链、Xid 硬件错、RDMA PFC 暂停风暴"
       ]
     }
-  ],
-  "note": "闭环路径：在 DBG 现场破案止血 → 去 12 本正传补足系统原理 → 用 PM 对照全球放大器 → 用 VER 建模验证 → 在 DRILL 演练防线。"
+  ]
 }
