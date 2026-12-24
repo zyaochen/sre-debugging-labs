@@ -426,16 +426,6 @@ and on()
 (rate(downstream_rpc_errors_total[2m]) / clamp_min(rate(downstream_rpc_total[2m]), 1) < 0.01)
 ```
 
-### 跨书深度原理回链
-
-本文围绕一次 P1 告警现场展开了 15 分钟终端取证与假设树排错；若希望系统深入传输层协议机理、云原生负载均衡选型、值班处置 SOP 以及宏观级联事故模型，可按以下方向继续阅读本系列兄弟专著：
-
-- 深入研读 TCP 拥塞控制（CUBIC/BBR）、零窗坚持定时器、HTTP/2 二进制分帧与 HTTP/3 QUIC 独立流传输机制，见 [《SRE 网络与传输层原理》](https://zyaochen.github.io/sre-network/)；
-- 系统掌握 Kubernetes Service、IPVS/conntrack 会话粘滞与 Envoy L7 服务网格连接池治理实践，见 [《SRE 云原生与平台架构》](https://zyaochen.github.io/sre-platform/)；
-- 查阅面向一线值班的网关 504 排查 Runbook、连接池优雅摘流与变更回滚演练清单，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照长连接粘滞与下游恢复失败如何在大型生产系统中演变为长尾雪崩的真实事故剖析，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 了解 Go/JVM 等主流语言运行时网络库、协程调度与超时传播模型的设计边界，见 [《SRE 语言运行时与性能工程》](https://zyaochen.github.io/sre-runtime/)。
-
 ## 参考文献
 
 [1] IETF RFC 9113: HTTP/2 [https://datatracker.ietf.org/doc/html/rfc9113](https://datatracker.ietf.org/doc/html/rfc9113)

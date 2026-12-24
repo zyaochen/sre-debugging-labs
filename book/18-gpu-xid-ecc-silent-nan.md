@@ -401,16 +401,6 @@ def pre_allreduce_finite_guard(model: torch.nn.Module, step: int) -> bool:
 3. **针对无日志计算单元 SDC 的周期性金丝雀自检（Canary GEMM / Checksum）**。Xid 与 ECC 无法覆盖无校验保护的计算逻辑门，Google《Cores that Don't Count》[[11]](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s01-hochschild.pdf) 与 Meta《Silent Data Corruptions at Scale》[[8]](https://arxiv.org/abs/2102.11245) 均证实大规模芯片机群中存在千分之几量级的偶发算术失真。工程上应在作业启动前（Prolog）与检查点间隙对全部 GPU 执行 30 秒级确定性矩阵乘加与 Attention 校验集，只要单卡输出哈希偏离集群多数派，无需等待 Xid 报错即主动下线送检。
 4. **吸收 Meta Llama 3 万卡训练与大规模 ML 集群可靠性教训**。Meta《The Llama 3 Herd of Models》统计了 16,384 张 H100 连续 54 天预训练中的 419 次非计划中断，其中超过 78% 源自硬件故障，仅 GPU 与 HBM3 显存故障就分别占 30.1% 与 17.2%，且一起单卡静默数据损坏（SDC）曾耗费团队数周定位 [[7]](https://arxiv.org/abs/2407.21783)。Meta 另一项集群可靠性研究同样指出，随着并行度 $`N`$ 扩张，同步训练将单卡失效率串联放大，唯有把自动化故障探测、热备池、高频异步检查点与快速重启编排连成闭环，才能在万卡规模下将有效训练时间（ETTR）稳在 90% 以上 [[13]](https://arxiv.org/abs/2410.21680)。
 
-### 跨书深度原理回链
-
-本文围绕 `DBG-18` 第 4000 步全局 `NaN` 现场完成了终端取证与假设树排错；若希望延伸阅读 AI 基础设施可靠性架构、内核驱动机制、值班 SOP、宏观级联事故解剖或可靠性仿真建模，可查阅本系列以下兄弟专著：
-
-- 深入理解万卡 GPU 集群的 HBM3 架构、NVLink/RoCEv2 互联拓扑、NCCL AllReduce 通信算法与大规模预训练容错体系，见 [《SRE AI 基础设施工程》](https://zyaochen.github.io/sre-ai-infra/)；
-- 梳理 Linux 内核 `dmesg` 环形缓冲、PCIe AER 硬件错误上报机制、设备驱动中断处理与内核内存页隔离原理，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 获取面向值班工程师的标准化 GPU 节点隔离 SOP、热备切换演练剧本与训练中断恢复 SLO 管控清单，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照单点静默数据损坏如何在缺乏边界校验与熔断器的分布式系统中跨层传染为全集群不可逆雪崩的宏观解剖，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用串联失效率模型与离散事件仿真在集群建设前定量推演不同检查点间隔、热备池比例与自动熔断耗时下的有效训练时间（ETTR）曲线，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] NVIDIA Documentation. XID Errors — GPU Hardware & Driver Error Catalog (Xid 48, 63, 64, 79, 94, 95). [https://docs.nvidia.com/deploy/xid-errors/index.html](https://docs.nvidia.com/deploy/xid-errors/index.html)

@@ -384,16 +384,6 @@ increase(redis_slowlog_last_id[1m]) > 5
 
 当 `redis_latest_fork_seconds` 刚爬到 50 ms 或巡检发现某台新扩容宿主机 `AnonHugePages` 不为 0 时，平台就能在工作日白天发出工单完成整改，彻底消除半夜或整点爆发级联超时的土壤。
 
-### 跨书深度原理回链
-
-本文聚焦于整点 600 ms 抖动发生后 15 分钟内的一线终端取证、假线索证伪与定量闭环；若希望进一步延伸学习存储引擎持久化原理、Linux 虚拟内存与大页内核实现、标准化应急 SOP、宏观级联事故复盘及事前仿真验证方法，可对应阅读本系列以下兄弟专著：
-
-- 深入理解 Redis 单线程事件循环、RDB/AOF 混合持久化权衡、BigKey 内存布局与大内存分片容量规划，见 [《SRE 数据与存储引擎》](https://zyaochen.github.io/sre-data/)；
-- 系统拆解 Linux `fork()` 页表克隆、`mmap_lock` 锁竞争、TLB Shootdown 与透明大页（THP）缺页写时复制内核源码路径，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 查看面向值班团队的 Redis 延迟毛刺标准化处置 Runbook、主从安全切流检查单与 BigKey 离线治理规范，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照单点缓存百毫秒级阻塞如何在高扇出微服务架构中触发连接池耗尽、重试风暴与缓存击穿雪崩的宏观崩塌机理，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用离散事件仿真（DES）在容量评审阶段定量推演不同单实例内存体量、写入比例与 BigKey 并发度下的尾延迟尖峰与客户端排队雪崩阈值，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] Redis Documentation. Redis latency problems troubleshooting (fork latency, Transparent Huge Pages, slow commands, and intrinsic latency). [https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)

@@ -329,42 +329,42 @@ python3 tools/check_book.py --all
 3. **按需放出快照（T+5 min）**：按命令放出对应 `snapshots` 真实输出，检验是否会被 Metaspace 92%、`df -h` 38% 或 `nvidia-smi` 100% 假象带偏。
 4. **定量收口（T+15 min）**：答题人给出 60 秒止血顺序与数量级复算公式，最后对照 `root_cause` 完成复盘。
 
-## SRE 体系全景回链（12 本正传 + 5 本编外）
+## 十二大基础设施域排查落点映射
 
 一线现场排障解决的是「今夜如何不重启、不误判、在 15 分钟内止血破案」，但真正把同类故障彻底清零，需要回到系统原理、宏观级联、事前评审、形式化验证与分布式算法底座五个维度形成完整闭环。本书作为整个 SRE 技术体系的第 5 本编外专著，与 12 本 SRE 正传及其他 4 本编外专著构成严密的双向知识网络。
 
 ![SRE 编外五部曲职责分工与 12 本正传双向知识闭环矩阵](assets/19-forensics-symptom-atlas/fig-06.svg)
 
-### 12 本 SRE 正传全景回链总表
+### 十二大基础设施域与 18 案排查落点总表
 
 每当在现场用本书完成止血与取证后，可按故障域直达下方对应的 SRE 正传，系统补齐底层内核、协议、存储、平台与 AI 基础设施原理：
 
 | 序号 | 正传专著与在线地址 | 代号 | 核心原理覆盖范围 | 与本书 DBG 实录的重点对应关系 |
 |---|---|---|---|---|
-| 1 | [《SRE-RunBook》](https://zyaochen.github.io/sre-runbook/) | SRE | SLO/错误预算、变更管理、值班应急指挥、故障定级与复盘方法论 | 全书 18 案通用的 30 秒保全、60 秒止血、错误预算权衡与复盘闭环纪律 |
-| 2 | [《SRE-Network》](https://zyaochen.github.io/sre-network/) | NET | TCP/IP 协议栈、Netfilter/conntrack、L4/L7 负载均衡、MTU/拥塞控制与 DNS | DBG-04（conntrack 丢 SYN）、DBG-05（PMTU 黑洞）、DBG-06（DNS 放大与端口耗尽）、DBG-09（L4 与 H2 长连接） |
-| 3 | [《SRE-System》](https://zyaochen.github.io/sre-system/) | SYS | Linux 调度器 CFS、cgroups v2、PSI、Page Cache 写回、Slab/VFS 与 OOM 机制 | DBG-01（CPU 节流）、DBG-02（脏页硬阈值）、DBG-03（dentry Slab OOM）、DBG-15（OverlayFS 与 inode） |
-| 4 | [《SRE-Data》](https://zyaochen.github.io/sre-data/) | DATA | 事务隔离 MVCC、InnoDB Undo/Purge、Redis 持久化与大页 COW、Kafka 副本与消费组 | DBG-10（MySQL History List 翻车）、DBG-11（Redis fork + THP + BigKey）、DBG-12（Kafka 重平衡风暴） |
-| 5 | [《SRE-Observability》](https://zyaochen.github.io/sre-observability/) | OBS | 指标/日志/追踪采集、直方图尾延迟、PSI/eBPF 可观测性与监控防失明设计 | 全书六大假线索反制：拆穿分钟均值失明、伪满载指标与客户端/服务端视角混淆 |
-| 6 | [《SRE-Security》](https://zyaochen.github.io/sre-security/) | SEC | 防火墙与零信任边界、TLS/证书链、准入安全策略、审计日志与安全隔离 | DBG-03（NSS/TLS 客户端路径探测）、DBG-05（防火墙拦截 ICMP）、DBG-14（安全注入 Webhook 自锁） |
-| 7 | [《SRE-Runtime》](https://zyaochen.github.io/sre-runtime/) | RT | JVM 安全点与 GC、Go 调度器与锁原语、协程/内存模型、HTTP/2 与异步网络运行时 | DBG-07（JVM TTSP 计数循环）、DBG-08（Go 协程泄漏叠 Mutex 饥饿）、DBG-09（HTTP/2 队头阻塞与僵尸连接） |
-| 8 | [《SRE-Control》](https://zyaochen.github.io/sre-control/) | CTL | 反馈控制理论、限流熔断、APF 队列拥塞控制、亚稳态与自愈控制回路护栏 | DBG-09（僵死连接不退避）、DBG-12（消费组重平衡活锁）、DBG-13（APF 拥塞）、DBG-14（准入自锁） |
-| 9 | [《SRE-Facility》](https://zyaochen.github.io/sre-facility/) | FAC | 数据中心供配电、液冷与散热、服务器 PCIe/网卡/HBM 硬件故障特征与机架拓扑 | DBG-02（NVMe 健康与盘速边界）、DBG-16（PCIe 链路降速与机架交换机）、DBG-18（HBM ECC 双比特错与行重映射） |
-| 10 | [《SRE-AI Infra》](https://zyaochen.github.io/sre-ai-infra/) | AI | 大规模 GPU 集群、NCCL 集合通信、RoCEv2/IB 拥塞控制、vLLM KV Cache 与静默数据损坏 | DBG-16（NCCL 慢卡与 PFC 反压）、DBG-17（vLLM KV 抢占与 Prefix 失配）、DBG-18（Xid/ECC 传染全局 NaN） |
-| 11 | [《SRE-Platform》](https://zyaochen.github.io/sre-platform/) | PLT | Kubernetes 控制面架构、Informer/Watch、APF、准入控制器、容器运行时与节点驱逐 | DBG-13（apiserver 全量 LIST OOM）、DBG-14（Webhook 自锁）、DBG-15（containerd OverlayFS 驱逐） |
-| 12 | [《SRE-Edge》](https://zyaochen.github.io/sre-edge/) | EDGE | 全球边缘接入、Anycast/隧道封装、跨区边界网关、连接复用与客户端侧超时韧性 | DBG-04（NAT 网关短连接）、DBG-05（跨区隧道封装 MTU 收窄）、DBG-09（BFF 边缘网关 HTTP/2 复用） |
+| 1 | 《SRE-RunBook》 | SRE | SLO/错误预算、变更管理、值班应急指挥、故障定级与复盘方法论 | 全书 18 案通用的 30 秒保全、60 秒止血、错误预算权衡与复盘闭环纪律 |
+| 2 | 《SRE-Network》 | NET | TCP/IP 协议栈、Netfilter/conntrack、L4/L7 负载均衡、MTU/拥塞控制与 DNS | DBG-04（conntrack 丢 SYN）、DBG-05（PMTU 黑洞）、DBG-06（DNS 放大与端口耗尽）、DBG-09（L4 与 H2 长连接） |
+| 3 | 《SRE-System》 | SYS | Linux 调度器 CFS、cgroups v2、PSI、Page Cache 写回、Slab/VFS 与 OOM 机制 | DBG-01（CPU 节流）、DBG-02（脏页硬阈值）、DBG-03（dentry Slab OOM）、DBG-15（OverlayFS 与 inode） |
+| 4 | 《SRE-Data》 | DATA | 事务隔离 MVCC、InnoDB Undo/Purge、Redis 持久化与大页 COW、Kafka 副本与消费组 | DBG-10（MySQL History List 翻车）、DBG-11（Redis fork + THP + BigKey）、DBG-12（Kafka 重平衡风暴） |
+| 5 | 《SRE-Observability》 | OBS | 指标/日志/追踪采集、直方图尾延迟、PSI/eBPF 可观测性与监控防失明设计 | 全书六大假线索反制：拆穿分钟均值失明、伪满载指标与客户端/服务端视角混淆 |
+| 6 | 《SRE-Security》 | SEC | 防火墙与零信任边界、TLS/证书链、准入安全策略、审计日志与安全隔离 | DBG-03（NSS/TLS 客户端路径探测）、DBG-05（防火墙拦截 ICMP）、DBG-14（安全注入 Webhook 自锁） |
+| 7 | 《SRE-Runtime》 | RT | JVM 安全点与 GC、Go 调度器与锁原语、协程/内存模型、HTTP/2 与异步网络运行时 | DBG-07（JVM TTSP 计数循环）、DBG-08（Go 协程泄漏叠 Mutex 饥饿）、DBG-09（HTTP/2 队头阻塞与僵尸连接） |
+| 8 | 《SRE-Control》 | CTL | 反馈控制理论、限流熔断、APF 队列拥塞控制、亚稳态与自愈控制回路护栏 | DBG-09（僵死连接不退避）、DBG-12（消费组重平衡活锁）、DBG-13（APF 拥塞）、DBG-14（准入自锁） |
+| 9 | 《SRE-Facility》 | FAC | 数据中心供配电、液冷与散热、服务器 PCIe/网卡/HBM 硬件故障特征与机架拓扑 | DBG-02（NVMe 健康与盘速边界）、DBG-16（PCIe 链路降速与机架交换机）、DBG-18（HBM ECC 双比特错与行重映射） |
+| 10 | 《SRE-AI Infra》 | AI | 大规模 GPU 集群、NCCL 集合通信、RoCEv2/IB 拥塞控制、vLLM KV Cache 与静默数据损坏 | DBG-16（NCCL 慢卡与 PFC 反压）、DBG-17（vLLM KV 抢占与 Prefix 失配）、DBG-18（Xid/ECC 传染全局 NaN） |
+| 11 | 《SRE-Platform》 | PLT | Kubernetes 控制面架构、Informer/Watch、APF、准入控制器、容器运行时与节点驱逐 | DBG-13（apiserver 全量 LIST OOM）、DBG-14（Webhook 自锁）、DBG-15（containerd OverlayFS 驱逐） |
+| 12 | 《SRE-Edge》 | EDGE | 全球边缘接入、Anycast/隧道封装、跨区边界网关、连接复用与客户端侧超时韧性 | DBG-04（NAT 网关短连接）、DBG-05（跨区隧道封装 MTU 收窄）、DBG-09（BFF 边缘网关 HTTP/2 复用） |
 
-### 5 本 SRE 编外专著协同分工总表
+### 故障排查与可靠性工程方法论对照
 
 12 本正传按基础设施层级纵向展开「系统应当如何工作」，5 本编外专著则按工程实践切面横向打通「故障如何发生、验证、评审与现场破案」：
 
 | 序号 | 编外专著与在线地址 | 代号 | 核心定位与独特价值 | 与本书 DBG 的联动阅读路径 |
 |---|---|---|---|---|
 | 1 | [《生产故障现场取证与排障实录》](./README.md)（本书） | DBG | 18 起六域终端取证实录 + `tools/forensics.py` 确定性引擎，专注告警后前 15 分钟保全、证伪与止血 | 起点与日常值班案头手册；遇到现场症状先查本卷 DBG-19 反查总表 |
-| 2 | [《世界级生产事故解剖录》](https://zyaochen.github.io/outage-anatomy/) | PM | 22 起 2012 至 2025 年真实公开全球中断复盘，提炼 12 类跨层系统性放大器与自锁模式 | 从 DBG 的单集群微故障向上对照宏观灾难，例如 DBG-13 对应 PM-21（OpenAI K8s API 过载）、DBG-18 对应 PM-22（AI 静默劣化） |
-| 3 | [《SRE 架构评审与故障推演》](https://zyaochen.github.io/sre-review-drills/) | DRILL | 10 大专题 50 道高难度红队架构评审与桌面推演题，把事后救火前移为上线前红蓝对抗 | 将 DBG 18 案中的自锁、慢卡反压与非线性悬崖转化为设计评审必答题，上线前拦住隐患 |
-| 4 | [《可靠性形式化验证与故障仿真》](https://zyaochen.github.io/reliability-verification/) | VER | 9 套 CI 真跑 TLA+ 规约与 10 组离散事件仿真，用数学模型与仿真证明无死锁、无亚稳态 | 针对 DBG-09（连接池队头阻塞）、DBG-14（Webhook 轮转与自锁）与 DBG-17（AI 推理排队悬崖）做定量验证 |
-| 5 | [《分布式算法演进录》](https://zyaochen.github.io/distributed-algorithms/) | DIST | 24 篇共识、时钟、复制、分区与协调协议演进史 + 23 组交互仿真与 Mini-DST | 深挖 DBG-10（MVCC 版本链）、DBG-12（消费者组协调协议）与 DBG-13（etcd Raft/Watch 一致性）背后的理论根基 |
+| 2 | 《世界级生产事故解剖录》 | PM | 22 起 2012 至 2025 年真实公开全球中断复盘，提炼 12 类跨层系统性放大器与自锁模式 | 从 DBG 的单集群微故障向上对照宏观灾难，例如 DBG-13 对应 PM-21（OpenAI K8s API 过载）、DBG-18 对应 PM-22（AI 静默劣化） |
+| 3 | 《SRE 架构评审与故障推演》 | DRILL | 10 大专题 50 道高难度红队架构评审与桌面推演题，把事后救火前移为上线前红蓝对抗 | 将 DBG 18 案中的自锁、慢卡反压与非线性悬崖转化为设计评审必答题，上线前拦住隐患 |
+| 4 | 《可靠性形式化验证与故障仿真》 | VER | 9 套 CI 真跑 TLA+ 规约与 10 组离散事件仿真，用数学模型与仿真证明无死锁、无亚稳态 | 针对 DBG-09（连接池队头阻塞）、DBG-14（Webhook 轮转与自锁）与 DBG-17（AI 推理排队悬崖）做定量验证 |
+| 5 | 《分布式算法演进录》 | DIST | 24 篇共识、时钟、复制、分区与协调协议演进史 + 23 组交互仿真与 Mini-DST | 深挖 DBG-10（MVCC 版本链）、DBG-12（消费者组协调协议）与 DBG-13（etcd Raft/Watch 一致性）背后的理论根基 |
 
 ### 按工程角色定制的推荐进阶路线
 

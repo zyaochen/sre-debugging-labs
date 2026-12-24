@@ -382,16 +382,6 @@ sum by (consumer_group) (
 
 当外部风控延迟刚从 120 ms 爬升到 380 ms 时，单批耗时约 190 秒、尚距 300 秒悬崖线有 110 秒余量，此时预警 2（占比 63% > 60%）就会在零重平衡、零积压的阶段提前拉响，让值班工程师从容完成降批或风控降级，把原本会演变成深夜 P1 的百万积压风暴化解于无形。
 
-### 跨书深度原理回链
-
-本文聚焦于 P1 告警触发后 15 分钟内的消费组现场取证、假线索证伪与活锁解除；如需进一步系统补齐消息队列存储引擎底层原理、标准化应急 Runbook、指标体系建设、宏观级联故障解剖或事前仿真建模，可按以下脉络延伸阅读本系列兄弟专著：
-
-- 深入理解 Kafka 分区日志分段存储、Page Cache 零拷贝路径、ISR 复制状态机与 GroupCoordinator 内部协议演进，见 [《SRE 数据与存储引擎》](https://zyaochen.github.io/sre-data/)；
-- 查阅面向值班团队的 Kafka 消费积压应急处置清单、两阶段协议滚切检查单与消费组安全重放操作规范，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 构建覆盖 `rebalance-rate-per-hour`、`time-between-poll-max`、Broker `RequestMetrics` 与端到端消费延迟的多维黄金可观测性体系，见 [《SRE 可观测性工程》](https://zyaochen.github.io/sre-observability/)；
-- 对照单点慢依赖如何通过同步超时、重平衡风暴与全组重放放大器演变为跨业务域级联雪崩的宏观崩塌机理，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用离散事件仿真（DES）与形式化状态机模型，在上线前定量推演不同 `max.poll.records`、外部 RPC 尾延迟分布与 Eager/Cooperative 协议组合下的活锁相变悬崖，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] Apache Kafka Documentation. Consumer Configs (`max.poll.interval.ms`, `max.poll.records`, `session.timeout.ms`, `heartbeat.interval.ms`, `partition.assignment.strategy`, `group.instance.id`). [https://kafka.apache.org/documentation/#consumerconfigs](https://kafka.apache.org/documentation/#consumerconfigs)

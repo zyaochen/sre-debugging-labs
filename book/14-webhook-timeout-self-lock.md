@@ -462,16 +462,6 @@ histogram_quantile(0.99, sum by (name, le) (
 )) > 1.0
 ```
 
-### 跨书深度原理回链
-
-本文聚焦于节点排空触发控制面自锁后的 15 分钟一线终端取证、精准止血与防复发配置基线；若希望继续深挖 Kubernetes 控制面源码管线、调度与驱逐博弈、同类宏观级联雪崩案例或事前形式化建模方法，可按需查阅本系列兄弟专著：
-
-- 深入拆解 Kubernetes `kube-apiserver` 认证鉴权准入管线、APF 并发座位调度与动态准入插件工程实践，见 [《SRE 平台与云原生架构》](https://zyaochen.github.io/sre-platform/)；
-- 系统理解分布式控制面循环依赖、控制器指数退避队列、领导者选举与自愈收敛边界，见 [《SRE 控制面与调度系统》](https://zyaochen.github.io/sre-control/)；
-- 获取面向值班工程师的集群控制面 P0 应急处置手册、安全排空检查清单与变更演练规范，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照控制面单点逻辑自锁如何经由重试风暴与基础设施依赖传导演化为全区域雪崩的公开事故复盘，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用状态机建模（TLA+）与离散事件仿真在上线前形式化验证 Webhook 依赖图是否存在可达死锁环，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] Kubernetes Documentation. Dynamic Admission Control (MutatingWebhookConfiguration, `failurePolicy`, `timeoutSeconds`, `namespaceSelector`, `reinvocationPolicy`, `matchConditions`, and Avoiding Deadlocks). [https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)

@@ -380,16 +380,6 @@ sum by (cluster, pod) (rate(vllm:num_preemptions_total[1m])) * 60 > 1
 3. **推理网关升级为 KV-Cache 感知的 Prefix 亲和路由**：即使上游 Prompt 完全符合静态前缀规范，如果集群前端仍然使用传统的轮询（Round-Robin）或随机负载均衡，包含不同业务模板、多轮对话历史或长文档上下文的请求会被均匀打散到后端几十台 vLLM 实例上，导致每台实例都要重复保存同一套前缀并反复淘汰冷块，单机命中率被稀释为 $`1/N`$。生产规模达到 4 实例以上时，应当在推理网关层引入 Prefix-Aware Routing（前缀亲和路由，例如按 System Prompt + 会话前缀做一致性哈希粘滞，并叠加实时 `gpu_cache_usage_perc` 与 `num_requests_waiting` 负载因子防止热点单机打满）。类似的思想在 SGLang 的 RadixAttention 前缀树缓存与缓存感知路由器中亦得到了充分验证 [[15]](https://arxiv.org/abs/2312.07104) [[16]](https://lmsys.org/blog/2024-01-17-sglang/)。
 4. **推理引擎精细化参数治理与 PD 分离演进**：在单实例引擎层，明确开启 `--enable-prefix-caching` 与 `--enable-chunked-prefill`，根据压测拐点合理收紧 `--max-num-seqs` 与 `--max-num-batched-tokens`，在保证高吞吐的同时为突发长请求保留 10%–15% 的物理 KV 块安全缓冲；若确认业务以极长上下文为主且显存吃紧，可进一步评估经过精度回归验证的 FP8 KV Cache 量化（`--kv-cache-dtype fp8`），直接将单 Token KV 体积从 320 KiB 砍半至 160 KiB，令同卡容量翻倍 [[4]](https://docs.vllm.ai/en/latest/configuration/optimization.html) [[5]](https://docs.vllm.ai/en/latest/configuration/engine_args.html)。对于百卡级以上核心在线集群，则逐步向 Prefill-Decode 分离架构演进，分别按 TTFT 与 TPOT SLO 独立扩缩容 P 池与 D 池，彻底斩断长 Prefill 对在途 Decode 的干扰 [[13]](https://docs.vllm.ai/en/latest/features/disagg_prefill.html) [[12]](https://arxiv.org/abs/2401.09670)。
 
-### 跨书深度原理回链
-
-本文聚焦于大模型推理延迟突发悬崖后 15 分钟内的一线终端取证与定量排除；若希望系统补齐 GPU 推理底层架构、高信噪比监控体系、应急演练 SOP、同类雪崩机理或排队相变仿真，可延伸阅读以下兄弟专著：
-
-- 系统拆解大语言模型推理引擎的 PagedAttention 显存管理、Continuous Batching、KV Cache 量化与 PD 分离集群架构，见 [《SRE AI 基础设施工程》](https://zyaochen.github.io/sre-ai-infra/)；
-- 了解如何将 GPU 硬件指标（DCGM）与推理引擎内部语义指标（KV 水位、抢占速率、TTFT/TPOT 直方图）打通构建防失真告警大盘，见 [《SRE 可观测性工程》](https://zyaochen.github.io/sre-observability/)；
-- 查看面向值班团队的标准化推理服务过载泄压手册、SLO 错误预算治理与应急降级演练流程，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照缓存命中率骤降引发重算放大与重试风暴，进而令整个集群陷入亚稳态雪崩的宏观崩塌动力学，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用离散事件仿真（DES）在上线前定量模拟不同 Prefix 命中率、KV 显存上限与并发到达率下的 Preemption 拐点曲线，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] vLLM Documentation. Metrics (Production Prometheus Metrics: `gpu_cache_usage_perc`, `num_preemptions_total`, `gpu_prefix_cache_hit_rate`, `num_requests_waiting`). [https://docs.vllm.ai/en/latest/design/metrics.html](https://docs.vllm.ai/en/latest/design/metrics.html)

@@ -450,16 +450,6 @@ predict_linear(
 
 按本案例每小时 2.95% 的泄漏斜率，上述告警会在 `t = 13 h` 前后即发出 P2 预警，比 `t = 18 h` 撞穿 kubelet 95% 驱逐线整整提前 5 小时，给值班团队留出充裕的日间处置窗口。
 
-### 跨书深度原理回链
-
-本文聚焦于 `node-worker-412` 告警响起后 15 分钟内的一线终端取证、假线索证伪与安全止血动作；若希望系统深入容器运行时存储架构、底层文件系统内核源码、标准化值班 SOP 或雪崩级联建模方法，可沿以下路径延伸阅读本系列兄弟专著：
-
-- 系统拆解 Kubernetes 节点压力驱逐、containerd snapshotter 架构、临时存储配额隔离与多租户节点治理方案，见 [《SRE 平台与容器基础设施》](https://zyaochen.github.io/sre-platform/)；
-- 深入理解 Linux VFS inode 引用计数、ext4 块组与 HTree 目录结构、XFS 动态分配组以及 OverlayFS 内核写时复制实现，见 [《SRE 系统与内核原理》](https://zyaochen.github.io/sre-system/)；
-- 查看面向值班工程师的标准化节点 DiskPressure 处置清单、安全排空（cordon/drain）演练与故障复盘模板，见 [《SRE-RunBook 实战手册》](https://zyaochen.github.io/sre-runbook/)；
-- 对照单节点局部资源枯竭如何经由自动驱逐、跨节点重调度风暴与剩余节点连锁过载演变为集群级雪崩的宏观机理，见 [《生产故障解剖学》](https://zyaochen.github.io/outage-anatomy/)；
-- 使用状态机模型与离散事件仿真在上线前验证不同驱逐阈值、垃圾回收周期与副本重调度速率下的节点稳定性边界，见 [《可靠性验证与形式化建模》](https://zyaochen.github.io/reliability-verification/)。
-
 ## 参考文献
 
 [1] Linux man-pages Project. `df(1)` — report file system space usage (`-h` block utilization vs `-i` inode utilization). [https://man7.org/linux/man-pages/man1/df.1.html](https://man7.org/linux/man-pages/man1/df.1.html)
