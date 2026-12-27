@@ -1,0 +1,17 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: labpass
+      MYSQL_DATABASE: labdb
+    command:
+      - --innodb-buffer-pool-size=128M
+      - --innodb-purge-threads=1
+      - --transaction-isolation=REPEATABLE-READ
+    ports:
+      - "127.0.0.1:13306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-plabpass"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

@@ -1,0 +1,32 @@
+# Remediated ValidatingWebhookConfiguration:
+# 1. Excludes kube-system and the webhook's own namespace (webhook-lab) via namespaceSelector
+# 2. Uses failurePolicy: Ignore (fail-open) for break-glass / non-security admission paths
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: dbg14-pod-guard
+webhooks:
+  - name: pod-guard.dbg14.local
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Ignore
+    timeoutSeconds: 3
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - webhook-lab
+    clientConfig:
+      service:
+        name: webhook-guard
+        namespace: webhook-lab
+        path: /validate
+        port: 443
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+        scope: "Namespaced"

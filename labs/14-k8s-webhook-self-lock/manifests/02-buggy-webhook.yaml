@@ -1,0 +1,27 @@
+# Buggy ValidatingWebhookConfiguration:
+# 1. failurePolicy: Fail
+# 2. NO namespaceSelector excluding kube-system or webhook-lab
+# Result: Once webhook-guard has 0 Endpoints, it intercepts and rejects its OWN
+# Pod recreation as well as any kube-system / business Pod creation (cluster self-lock).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: dbg14-pod-guard
+webhooks:
+  - name: pod-guard.dbg14.local
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 3
+    clientConfig:
+      service:
+        name: webhook-guard
+        namespace: webhook-lab
+        path: /validate
+        port: 443
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+        scope: "Namespaced"
