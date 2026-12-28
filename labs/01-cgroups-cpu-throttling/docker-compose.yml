@@ -1,0 +1,20 @@
+services:
+  worker-throttled:
+    build: .
+    cpus: "0.20"
+    environment:
+      - PORT=8080
+      - BURST_THREADS=4
+      - BURST_ITERS=18000
+    ports:
+      - "18081:8080"
+
+  worker-fixed:
+    build: .
+    cpus: "2.00"
+    environment:
+      - PORT=8080
+      - BURST_THREADS=4
+      - BURST_ITERS=18000
+    ports:
+      - "18082:8080"

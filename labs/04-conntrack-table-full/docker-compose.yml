@@ -1,0 +1,6 @@
+services:
+  conntrack-lab:
+    build: .
+    privileged: true
+    environment:
+      - ALLOW_CONNTRACK_TUNE=${ALLOW_CONNTRACK_TUNE:-0}

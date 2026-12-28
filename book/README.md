@@ -6,6 +6,7 @@
 
 - **事中终端取证视角**：全书不重复章节式原理教科书，全部从值班 Pager 弹出的第一屏残缺信号切入，演示如何借助 `cgroups`、`ss`、`nstat`、`perf`、`pprof`、`jcmd`、`EXPLAIN ANALYZE`、`kubectl`、`dcgmi` 等一手终端命令推翻干扰假线索，在严禁盲目重启抹除现场的约束下完成破案闭环。
 - **确定性取证引擎**：全部 18 个故障现场均按真实生产机理脱敏合成并明标【示意】，配套纯 Python 标准库引擎 `tools/forensics.py`（`seed=42` 字节级可复现）与实跑 `series_plot` 波形图表逐点对齐。
+- **真实可运行故障实验沙箱**：仓库 [`labs/README.md`](../labs/README.md) 为 `DBG-01`、`DBG-04`、`DBG-08`、`DBG-09`、`DBG-10` 与 `DBG-14` 六起代表性现场提供一键复现、终端取证与修复对照验证环境；其中 `08-go-goroutine-mutex-starve` 与 `09-http2-pool-hol-zombie` 基于纯 Go 标准库，无需 Docker 即可在 macOS 与 Linux 本机直跑。
 
 ## 六大故障域与总表 19 篇目录
 
@@ -89,6 +90,9 @@ python3 tools/sketch_svg.py --check
 
 # 6. 运行全书 20 章结构、引用 1:1 对账、图题与文风门禁
 python3 tools/check_book.py --all
+
+# 7. 运行零 Docker 本机可直跑故障实验沙箱（Lab 08 + Lab 09）
+bash labs/verify_all.sh --local-only
 ```
 
 ## 按角色阅读路径

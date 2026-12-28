@@ -1,0 +1,14 @@
+services:
+  server-buggy:
+    build: .
+    environment:
+      - MODE=buggy
+    ports:
+      - "18088:18088"
+
+  server-fixed:
+    build: .
+    environment:
+      - MODE=fixed
+    ports:
+      - "18089:18088"

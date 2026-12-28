@@ -1,0 +1,5 @@
+services:
+  lab09:
+    build: .
+    environment:
+      - MODE=all
