@@ -9,7 +9,7 @@ case "${MODE}" in
     ;;
   -h|--help)
     echo "Usage: $0 [--local-only | --all]"
-    echo "  --local-only  Run zero-Docker local labs (08, 09). Suitable for macOS/Linux/CI."
+    echo "  --local-only  Run zero-Docker local labs (06, 08, 09, 19, 20, 21). Suitable for macOS/Linux/CI."
     echo "  --all         Run all labs whose runtime prerequisites (Docker/Linux/kind) are present."
     exit 0
     ;;
@@ -48,9 +48,13 @@ has_docker() {
   command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1
 }
 
-# Always run zero-Docker local Go labs (08, 09)
+# Always run zero-Docker local labs (06, 08, 09, 19, 20, 21)
+run_lab "06-dns-ndots-amplification"
 run_lab "08-go-goroutine-mutex-starve"
 run_lab "09-http2-pool-hol-zombie"
+run_lab "19-graceful-shutdown-prestop-502"
+run_lab "20-retry-storm-metastable"
+run_lab "21-slo-burn-rate-alerting"
 
 if [[ "${MODE}" == "--all" ]]; then
   if has_docker; then

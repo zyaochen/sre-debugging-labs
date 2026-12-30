@@ -1,5 +1,6 @@
 """Unit tests validating the runnable failure sandbox suite under labs/."""
 
+import json
 import os
 import py_compile
 import re
@@ -15,15 +16,22 @@ LABS = ROOT / "labs"
 EXPECTED_LABS = (
     "01-cgroups-cpu-throttling",
     "04-conntrack-table-full",
+    "06-dns-ndots-amplification",
     "08-go-goroutine-mutex-starve",
     "09-http2-pool-hol-zombie",
     "10-mysql-undo-history-list",
     "14-k8s-webhook-self-lock",
+    "19-graceful-shutdown-prestop-502",
+    "20-retry-storm-metastable",
+    "21-slo-burn-rate-alerting",
 )
 
 GO_LABS = (
+    "06-dns-ndots-amplification",
     "08-go-goroutine-mutex-starve",
     "09-http2-pool-hol-zombie",
+    "19-graceful-shutdown-prestop-502",
+    "20-retry-storm-metastable",
 )
 
 HOME_PATH_RE = re.compile(r"/Users/[^/\s]+/|/home/[a-z][^/\s]*/")
@@ -112,6 +120,13 @@ class TestLabs(unittest.TestCase):
                 self.assertEqual(
                     proc.returncode, 0, f"go build failed for {name}: {proc.stderr}"
                 )
+
+    def test_devcontainer_config_valid_json(self):
+        cfg = ROOT / ".devcontainer" / "devcontainer.json"
+        self.assertTrue(cfg.is_file(), "missing .devcontainer/devcontainer.json")
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+        self.assertIn("image", data)
+        self.assertIn("postCreateCommand", data)
 
     def test_no_home_paths_or_banned_terms(self):
         for path in sorted(LABS.rglob("*")):
