@@ -21,13 +21,13 @@ import (
 )
 
 type backend struct {
-	name      string
-	addr      string
-	ln        net.Listener
-	srv       *http.Server
-	ready     atomic.Bool
-	inFlight  atomic.Int64
-	served    atomic.Int64
+	name     string
+	addr     string
+	ln       net.Listener
+	srv      *http.Server
+	ready    atomic.Bool
+	inFlight atomic.Int64
+	served   atomic.Int64
 }
 
 func startBackend(name string, workDelay time.Duration) (*backend, error) {
@@ -85,12 +85,12 @@ func (b *backend) terminate(graceful bool, preStopDelay time.Duration) {
 }
 
 type lbProxy struct {
-	mu       sync.RWMutex
-	targets  []*url.URL
-	rr       atomic.Uint64
-	bad502   atomic.Int64
-	srv      *http.Server
-	addr     string
+	mu      sync.RWMutex
+	targets []*url.URL
+	rr      atomic.Uint64
+	bad502  atomic.Int64
+	srv     *http.Server
+	addr    string
 }
 
 func startProxy(initialAddrs []string) (*lbProxy, error) {
